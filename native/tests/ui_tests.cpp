@@ -650,7 +650,7 @@ void test_clickgui_interactions() {
     gui.handle_event(pointer_event(input::EventType::pointer_down, 1350.0f, 703.0f), registry, viewport);
     gui.handle_event(pointer_event(input::EventType::pointer_down, 1336.0f, 738.0f), registry, viewport);
     const auto* color = registry.find_setting("alpha", "tint");
-    require(color != nullptr && std::get<modules::ColorValue>(color->value).blue == 251,
+    require(color != nullptr && std::get<modules::ColorValue>(color->value).blue == 176,
             "color palette selection should update the setting");
     gui.handle_event(pointer_event(input::EventType::pointer_down, 1200.0f, 703.0f,
                                    input::MouseButton::right), registry, viewport);
@@ -1350,6 +1350,39 @@ void test_emote_wheel_selection_and_unavailable_trigger() {
 
 }
 
+double relative_luminance(aqua::ui::Color color) {
+    const auto channel = [](std::uint8_t value) {
+        const double normalized = value / 255.0;
+        return normalized <= 0.04045 ? normalized / 12.92
+                                     : std::pow((normalized + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel(color.red) + 0.7152 * channel(color.green) +
+           0.0722 * channel(color.blue);
+}
+
+double contrast_ratio(aqua::ui::Color foreground, aqua::ui::Color background) {
+    const auto [darker, lighter] = std::minmax({relative_luminance(foreground),
+                                                relative_luminance(background)});
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+void test_theme_contrast_and_swatches() {
+    const aqua::ui::Theme theme;
+    require(contrast_ratio(theme.text, theme.background) >= 4.5 &&
+                contrast_ratio(theme.muted, theme.background) >= 4.5 &&
+                contrast_ratio(theme.accent, theme.background) >= 4.5,
+            "menu text, secondary text, and accent text must reach 4.5:1 on black");
+    const unsigned accent_y = (theme.accent.red * 299U + theme.accent.green * 587U +
+                               theme.accent.blue * 114U) / 1000U;
+    require(accent_y >= 140U && contrast_ratio({0, 0, 0, 255}, theme.accent) >= 4.5,
+            "the muted accent must use dark ink with at least 4.5:1 contrast");
+    for (const auto& swatch : aqua::ui::ui_color_swatches) {
+        const aqua::ui::Color color{swatch.red, swatch.green, swatch.blue, swatch.alpha};
+        require(contrast_ratio(color, theme.background) >= 4.5,
+                "every color swatch must stay readable on the pure black theme");
+    }
+}
+
 void test_readable_text_defaults() {
     require(aqua::ui::ui_min_font_size >= 12.0f &&
                 aqua::ui::ui_body_font_size > aqua::ui::ui_min_font_size,
@@ -1376,6 +1409,7 @@ void test_readable_text_defaults() {
 int main() {
     try {
         test_registry_validation_and_reset();
+        test_theme_contrast_and_swatches();
         test_readable_text_defaults();
 
         test_input_state_transitions();

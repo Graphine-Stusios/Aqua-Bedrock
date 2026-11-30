@@ -5,6 +5,7 @@
 #include "aqua/module_registry.hpp"
 #include "aqua/resource_catalog.hpp"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <span>
@@ -47,6 +48,13 @@ inline constexpr float ui_min_font_size = 12.5f;
 inline constexpr float ui_body_font_size = 14.0f;
 // Slightly larger default so the menu and widgets are readable without zoom.
 inline constexpr float ui_default_scale = 1.1f;
+
+// Muted palette for the pure black theme. Every swatch keeps at least 4.5:1
+// contrast against black, and none of them is a bright/neon accent.
+inline constexpr std::array<modules::ColorValue, 8> ui_color_swatches{{
+    {240, 240, 244, 255}, {104, 162, 176, 255}, {204, 122, 122, 255}, {196, 150, 92, 255},
+    {190, 178, 96, 255},  {108, 166, 132, 255}, {150, 126, 190, 255}, {138, 142, 150, 255}
+}};
 
 struct TextStyle {
     float size{};
@@ -114,7 +122,7 @@ struct Theme {
     Color surface{0, 0, 0, 255};
     Color elevated{0, 0, 0, 255};
     Color separator{34, 34, 34, 255};
-    Color accent{43, 118, 251, 255};
+    Color accent{104, 162, 176, 255};
     Color text{255, 255, 255, 255};
     Color muted{161, 161, 170, 255};
     Color disabled{63, 63, 70, 255};

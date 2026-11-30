@@ -391,6 +391,9 @@ void test_config_round_trip_and_transactionality() {
             legacy_v3_gui.theme().background.alpha == 255 &&
             std::abs(legacy_v3_gui.theme().background_opacity - 1.0f) < 0.001f &&
             std::abs(legacy_v3_gui.theme().corner_radius - 8.0f) < 0.001f &&
+            legacy_v3_gui.theme().accent.red == 104 &&
+            legacy_v3_gui.theme().accent.green == 162 &&
+            legacy_v3_gui.theme().accent.blue == 176 &&
             std::abs(legacy_v3_gui.grain_opacity()) < 0.001f,
             "version-three default appearance should migrate to the opaque minimal theme");
 

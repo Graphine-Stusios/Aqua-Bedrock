@@ -299,9 +299,9 @@ ConfigResult ConfigStore::load(modules::ModuleRegistry& modules, ui::ClickGui& g
                     }
                     if (theme_colors[4] == 43 && theme_colors[5] == 118 &&
                         theme_colors[6] == 251 && theme_colors[7] == 255) {
-                        theme_colors[4] = 245;
-                        theme_colors[5] = 245;
-                        theme_colors[6] = 245;
+                        theme_colors[4] = 104;
+                        theme_colors[5] = 162;
+                        theme_colors[6] = 176;
                     }
                     if (std::abs(corner_radius - 12.0f) < 0.001f) corner_radius = 8.0f;
                 }

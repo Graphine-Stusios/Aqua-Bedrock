@@ -347,11 +347,6 @@ private:
     float minimum_;
 };
 
-constexpr std::array<modules::ColorValue, 8> color_choices{{
-    {255, 255, 255, 255}, {43, 118, 251, 255}, {255, 89, 89, 255}, {255, 184, 77, 255},
-    {255, 221, 77, 255}, {90, 205, 120, 255}, {160, 115, 255, 255}, {20, 20, 23, 255}
-}};
-
 } // namespace
 
 struct ClickGui::Layout {
@@ -914,13 +909,13 @@ void ClickGui::handle_pointer_down(const input::Event& event, modules::ModuleReg
                 if (open_color_picker_id_ == setting.id && setting.kind == modules::SettingKind::color) {
                     const float swatch_size = 20.0f * layout.scale;
                     const float start_x = row.x + row.width - 6.0f * layout.scale -
-                                          swatch_size * static_cast<float>(color_choices.size());
+                                          swatch_size * static_cast<float>(ui_color_swatches.size());
                     const float start_y = row.y + row.height;
-                    for (std::size_t i = 0; i < color_choices.size(); ++i) {
+                    for (std::size_t i = 0; i < ui_color_swatches.size(); ++i) {
                         const Rect swatch{start_x + static_cast<float>(i) * swatch_size, start_y,
                                           swatch_size - 3.0f * layout.scale, swatch_size - 3.0f * layout.scale};
                         if (primary && contains(swatch, event.x, event.y)) {
-                            last_error_ = registry.set_value(module->id, setting.id, color_choices[i]);
+                            last_error_ = registry.set_value(module->id, setting.id, ui_color_swatches[i]);
                             open_color_picker_id_.clear();
                             return;
                         }
@@ -1054,13 +1049,13 @@ void ClickGui::handle_pointer_down(const input::Event& event, modules::ModuleReg
             if (open_color_picker_id_ == setting.id && setting.kind == modules::SettingKind::color) {
                 const float swatch_size = 22.0f * layout.scale;
                 const float start_x = row.x + row.width - 8.0f * layout.scale -
-                                      swatch_size * static_cast<float>(color_choices.size());
+                                      swatch_size * static_cast<float>(ui_color_swatches.size());
                 const float start_y = row.y + row.height;
-                for (std::size_t i = 0; i < color_choices.size(); ++i) {
+                for (std::size_t i = 0; i < ui_color_swatches.size(); ++i) {
                     const Rect swatch{start_x + static_cast<float>(i) * swatch_size, start_y,
                                       swatch_size - 3.0f * layout.scale, swatch_size - 3.0f * layout.scale};
                     if (primary && contains(swatch, event.x, event.y)) {
-                        last_error_ = registry.set_value(module->id, setting.id, color_choices[i]);
+                        last_error_ = registry.set_value(module->id, setting.id, ui_color_swatches[i]);
                         open_color_picker_id_.clear();
                         return;
                     }
@@ -1904,12 +1899,12 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
         if (open_color_picker_id_ == setting.id && setting.kind == modules::SettingKind::color) {
             const float swatch_size = 20.0f * scale;
             const float start_x = row.x + row.width - 6.0f * scale -
-                                  swatch_size * static_cast<float>(color_choices.size());
+                                  swatch_size * static_cast<float>(ui_color_swatches.size());
             const float start_y = row.y + row.height;
-            for (std::size_t ci = 0; ci < color_choices.size(); ++ci) {
+            for (std::size_t ci = 0; ci < ui_color_swatches.size(); ++ci) {
                 const Rect swatch{start_x + static_cast<float>(ci) * swatch_size, start_y,
                                   swatch_size - 3.0f * scale, swatch_size - 3.0f * scale};
-                canvas.fill_rounded_rect(swatch, from_color_value(color_choices[ci]), 4.0f * scale);
+                canvas.fill_rounded_rect(swatch, from_color_value(ui_color_swatches[ci]), 4.0f * scale);
                 canvas.stroke_rounded_rect(swatch, with_alpha(theme_.separator, open_progress_), 4.0f * scale, 1.0f * scale);
             }
         }
@@ -2120,12 +2115,12 @@ void ClickGui::draw_setting(Canvas& canvas, const modules::SettingDescriptor& se
         if (expanded && open_color_picker_id_ == setting.id) {
             const float swatch_size = 22.0f * scale;
             const float start_x = row.x + row.width - 8.0f * scale -
-                                  swatch_size * static_cast<float>(color_choices.size());
-            for (std::size_t i = 0; i < color_choices.size(); ++i) {
+                                  swatch_size * static_cast<float>(ui_color_swatches.size());
+            for (std::size_t i = 0; i < ui_color_swatches.size(); ++i) {
                 canvas.fill_rounded_rect({start_x + static_cast<float>(i) * swatch_size,
                                           row.y + row.height, swatch_size - 3.0f * scale,
                                           swatch_size - 3.0f * scale},
-                                         with_alpha(from_color_value(color_choices[i]), open_progress_),
+                                         with_alpha(from_color_value(ui_color_swatches[i]), open_progress_),
                                          4.0f * scale);
             }
         }
