@@ -413,6 +413,99 @@ void test_new_module_icons_render() {
     }
 }
 
+void test_not_implemented_modules_hidden() {
+    using namespace aqua;
+    modules::ModuleRegistry registry;
+
+    auto hidden_category = make_module("internal.unavailable", "Unavailable implementation",
+                                      "Unavailable");
+    hidden_category.availability = modules::ModuleAvailability::not_implemented;
+    require(registry.register_module(std::move(hidden_category)) == modules::RegistryError::none,
+            "not-implemented module should remain registered for the test");
+
+    auto hidden_shared = make_module("internal.shared", "Hidden shared implementation", "Shared");
+    hidden_shared.availability = modules::ModuleAvailability::not_implemented;
+    require(registry.register_module(std::move(hidden_shared)) == modules::RegistryError::none,
+            "hidden shared-category module should register");
+
+    for (int index = 0; index < 16; ++index) {
+        auto hidden = make_module("internal.extra." + std::to_string(index),
+                                  "Hidden extra " + std::to_string(index), "Unavailable");
+        hidden.availability = modules::ModuleAvailability::not_implemented;
+        require(registry.register_module(std::move(hidden)) == modules::RegistryError::none,
+                "additional not-implemented module should register");
+    }
+
+    require(registry.register_module(make_module("visible", "Visible module", "Shared")) ==
+                modules::RegistryError::none,
+            "implemented module sharing a hidden category should register");
+    auto preview = make_module("preview", "Preview-only module", "Preview");
+    preview.availability = modules::ModuleAvailability::preview_only;
+    require(registry.register_module(std::move(preview)) == modules::RegistryError::none,
+            "preview-only module should register");
+
+    ui::ClickGui gui;
+    gui.set_animations_enabled(false);
+    gui.open();
+    const ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
+    RecordingCanvas canvas;
+    gui.render(canvas, registry, viewport, 0.016f);
+    const auto has_label = [&canvas](std::string_view expected) {
+        return std::find(canvas.labels.begin(), canvas.labels.end(), expected) != canvas.labels.end();
+    };
+    require(!has_label("Unavailable implementation") &&
+            !has_label("Hidden shared implementation") &&
+            !has_label("Unavailable") &&
+            has_label("Visible module") && has_label("Preview-only module"),
+            "the browser should omit not-implemented modules but retain available and preview entries");
+    require(std::count(canvas.labels.begin(), canvas.labels.end(), "Shared") == 1,
+            "category enumeration should ignore hidden entries when choosing the category label");
+
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 500.0f, 420.0f),
+                     registry, viewport);
+    require(gui.category_filter() == "Shared",
+            "a visible category should remain selectable when a hidden entry declares it first");
+    input::Event scroll;
+    scroll.type = input::EventType::scroll;
+    scroll.x = 700.0f;
+    scroll.y = 500.0f;
+    scroll.scroll_delta = -50.0f;
+    gui.handle_event(scroll, registry, viewport);
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 978.0f, 368.0f),
+                     registry, viewport);
+    require(registry.find_module("visible")->enabled &&
+            !registry.find_module("internal.shared")->enabled,
+            "hidden entries should neither occupy hit-test slots nor affect module scrolling");
+
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 1100.0f, 236.0f),
+                     registry, viewport);
+    input::Event search;
+    search.type = input::EventType::text_input;
+    search.text = "Hidden shared";
+    gui.handle_event(search, registry, viewport);
+    canvas.labels.clear();
+    gui.render(canvas, registry, viewport, 0.016f);
+    require(!has_label("Hidden shared implementation"),
+            "search should not reveal a not-implemented module");
+
+    modules::ModuleRegistry only_hidden_registry;
+    auto only_hidden = make_module("internal.only", "Only hidden module", "Internal");
+    only_hidden.availability = modules::ModuleAvailability::not_implemented;
+    require(only_hidden_registry.register_module(std::move(only_hidden)) ==
+                modules::RegistryError::none,
+            "hidden-only registry should contain its internal module");
+    ui::ClickGui hidden_only_gui;
+    hidden_only_gui.set_animations_enabled(false);
+    hidden_only_gui.open();
+    RecordingCanvas hidden_only_canvas;
+    hidden_only_gui.render(hidden_only_canvas, only_hidden_registry, viewport, 0.016f);
+    require(std::find(hidden_only_canvas.labels.begin(), hidden_only_canvas.labels.end(),
+                      "No native modules are available.") != hidden_only_canvas.labels.end() &&
+            std::find(hidden_only_canvas.labels.begin(), hidden_only_canvas.labels.end(),
+                      "Only hidden module") == hidden_only_canvas.labels.end(),
+            "a registry containing only hidden modules should show no module details");
+}
+
 void test_profiles_tab() {
     using namespace aqua;
     modules::ModuleRegistry registry;
@@ -1254,6 +1347,7 @@ int main() {
         test_input_state_transitions();
         test_resource_catalog_and_fallbacks();
         test_new_module_icons_render();
+        test_not_implemented_modules_hidden();
         test_profiles_tab();
         test_clickgui_interactions();
         test_clickgui_animations();

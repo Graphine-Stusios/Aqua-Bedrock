@@ -1373,7 +1373,8 @@ void ClickGui::set_slider_value(modules::ModuleRegistry& registry, float pointer
 }
 
 bool ClickGui::matches_filter(const modules::ModuleDescriptor& module) const noexcept {
-    return (category_filter_.empty() || module.category == category_filter_) &&
+    return module.availability != modules::ModuleAvailability::not_implemented &&
+           (category_filter_.empty() || module.category == category_filter_) &&
            (search_query_.empty() || contains_case_insensitive(module.name, search_query_) ||
             contains_case_insensitive(module.description, search_query_) ||
             contains_case_insensitive(module.id, search_query_));
@@ -1381,9 +1382,13 @@ bool ClickGui::matches_filter(const modules::ModuleDescriptor& module) const noe
 
 bool ClickGui::is_category_first(std::span<const modules::ModuleDescriptor> module_list,
                                  std::size_t index) const noexcept {
-    if (index >= module_list.size()) return false;
+    if (index >= module_list.size() ||
+        module_list[index].availability == modules::ModuleAvailability::not_implemented)
+        return false;
     for (std::size_t i = 0; i < index; ++i) {
-        if (module_list[i].category == module_list[index].category) return false;
+        if (module_list[i].availability != modules::ModuleAvailability::not_implemented &&
+            module_list[i].category == module_list[index].category)
+            return false;
     }
     return true;
 }
@@ -1426,6 +1431,26 @@ void ClickGui::render(Canvas& canvas, const modules::ModuleRegistry& registry, V
         return;
     }
 
+    const auto* selected_module = registry.find_module(selected_module_id_);
+    if (selected_module != nullptr &&
+        selected_module->availability == modules::ModuleAvailability::not_implemented) {
+        selected_module_id_.clear();
+    }
+    const auto* drawer_module = registry.find_module(drawer_module_id_);
+    if (drawer_module != nullptr &&
+        drawer_module->availability == modules::ModuleAvailability::not_implemented) {
+        drawer_module_id_.clear();
+        drawer_progress_ = 0.0f;
+    }
+    if (context_menu_open_) {
+        const auto* context_module = registry.find_module(context_module_id_);
+        if (context_module == nullptr ||
+            context_module->availability == modules::ModuleAvailability::not_implemented) {
+            context_menu_open_ = false;
+            context_module_id_.clear();
+        }
+    }
+
     const bool drawer_target_open = !selected_module_id_.empty() &&
         (screen_ == Screen::modules || screen_ == Screen::module_settings);
     if (!selected_module_id_.empty()) drawer_module_id_ = selected_module_id_;
@@ -1457,6 +1482,7 @@ void ClickGui::render(Canvas& canvas, const modules::ModuleRegistry& registry, V
     const float toggle_blend = 1.0f - std::exp(-20.0f * dt);
     const float hover_blend = 1.0f - std::exp(-24.0f * dt);
     for (const auto& module : registry.modules()) {
+        if (module.availability == modules::ModuleAvailability::not_implemented) continue;
         auto& animation = module_animations_[module.id];
         const float toggle_target = module.enabled ? 1.0f : 0.0f;
         if (!animation.toggle_initialized) {
@@ -1676,9 +1702,16 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
     }
     canvas.pop_clip();
     if (visible_index == 0) {
+        const bool has_displayable_module = std::any_of(
+            registry.modules().begin(), registry.modules().end(),
+            [](const modules::ModuleDescriptor& module) {
+                return module.availability != modules::ModuleAvailability::not_implemented;
+            });
         const std::string_view message = registry.modules().empty()
             ? "No native modules are registered."
-            : "No modules match this search.";
+            : !has_displayable_module
+                ? "No native modules are available."
+                : "No modules match this search.";
         canvas.text({layout.module_list.x + 4.0f * scale, layout.module_list.y + 16.0f * scale},
                     message, 13.0f * scale, with_alpha(theme_.muted, open_progress_), TextWeight::regular);
     }

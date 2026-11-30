@@ -100,8 +100,9 @@ show ten modules: FPS, CPU Usage, Memory Usage, Session Timer, Keystrokes, CPS,
 Mouse Buttons, Clock, Battery & Power, and Aqua Watermark. CPU, memory, and session age query
 the validated Minecraft process out of process; Battery & Power reads Windows
 power status. FPS reports `n/a` because the native companion does not yet
-collect Minecraft ETW present events. Unimplemented, preview-only, game-side,
-and excluded entries are not registered in the UI.
+collect Minecraft ETW present events. Registered entries marked not implemented
+are omitted from module browsing; preview-only entries remain listed but cannot
+be enabled.
 Global UI settings and configuration persistence are functional in the harness.
 The Settings page separates appearance from interface controls; accent, panel,
 and text palettes preview immediately, alongside opacity, corner, border, and
