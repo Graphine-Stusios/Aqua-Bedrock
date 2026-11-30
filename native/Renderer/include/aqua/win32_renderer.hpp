@@ -5,6 +5,7 @@
 
 #include <Windows.h>
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -21,6 +22,8 @@ public:
 
     bool initialize(HWND window, float dpi, std::string& error);
     bool initialize_composition(HWND window, float dpi, std::string& error);
+    bool initialize_offscreen(UINT width, UINT height, float dpi, std::string& error);
+    bool save_to_png(const std::filesystem::path& path, std::string& error) const noexcept;
     bool resize(UINT width, UINT height, float dpi) noexcept;
     bool begin_frame(Color clear_color) noexcept;
     HRESULT end_frame(bool vsync = true) noexcept;

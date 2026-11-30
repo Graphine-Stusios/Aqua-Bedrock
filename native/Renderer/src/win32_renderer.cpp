@@ -87,6 +87,7 @@ struct Win32Renderer::Impl {
     UINT width{};
     UINT height{};
     bool composition_mode{};
+    bool offscreen_mode{};
     bool drawing{};
     std::uint64_t frame_index{};
     std::size_t clip_depth{};
@@ -104,6 +105,7 @@ struct Win32Renderer::Impl {
     ComPtr<ID2D1Device> d2d_device;
     ComPtr<ID2D1DeviceContext5> d2d_context;
     ComPtr<ID2D1Bitmap1> back_buffer;
+    ComPtr<ID2D1Bitmap1> readback_bitmap;
     ComPtr<IDWriteFactory> write_factory;
     ComPtr<IWICImagingFactory> wic_factory;
 
@@ -376,41 +378,43 @@ struct Win32Renderer::Impl {
         result = d3d_device.As(&dxgi_device);
         if (FAILED(result)) return result;
 
-        DXGI_SWAP_CHAIN_DESC1 swap_desc{};
-        swap_desc.Width = std::max(width, 1U);
-        swap_desc.Height = std::max(height, 1U);
-        swap_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        swap_desc.SampleDesc.Count = 1;
-        swap_desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        swap_desc.BufferCount = 2;
-        swap_desc.Scaling = DXGI_SCALING_STRETCH;
-        swap_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-        swap_desc.AlphaMode = composition_mode
-            ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
-        if (composition_mode) {
-            result = dxgi_factory->CreateSwapChainForComposition(
-                d3d_device.Get(), &swap_desc, nullptr, &swap_chain);
+        if (!offscreen_mode) {
+            DXGI_SWAP_CHAIN_DESC1 swap_desc{};
+            swap_desc.Width = std::max(width, 1U);
+            swap_desc.Height = std::max(height, 1U);
+            swap_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            swap_desc.SampleDesc.Count = 1;
+            swap_desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            swap_desc.BufferCount = 2;
+            swap_desc.Scaling = DXGI_SCALING_STRETCH;
+            swap_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+            swap_desc.AlphaMode = composition_mode
+                ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
+            if (composition_mode) {
+                result = dxgi_factory->CreateSwapChainForComposition(
+                    d3d_device.Get(), &swap_desc, nullptr, &swap_chain);
+                if (FAILED(result)) return result;
+                result = DCompositionCreateDevice(
+                    dxgi_device.Get(), IID_PPV_ARGS(&composition_device));
+                if (FAILED(result)) return result;
+                result = composition_device->CreateTargetForHwnd(
+                    window, TRUE, &composition_target);
+                if (FAILED(result)) return result;
+                result = composition_device->CreateVisual(&composition_visual);
+                if (FAILED(result)) return result;
+                result = composition_visual->SetContent(swap_chain.Get());
+                if (FAILED(result)) return result;
+                result = composition_target->SetRoot(composition_visual.Get());
+                if (FAILED(result)) return result;
+                result = composition_device->Commit();
+                if (FAILED(result)) return result;
+            } else {
+                result = dxgi_factory->CreateSwapChainForHwnd(
+                    d3d_device.Get(), window, &swap_desc, nullptr, nullptr, &swap_chain);
+            }
             if (FAILED(result)) return result;
-            result = DCompositionCreateDevice(
-                dxgi_device.Get(), IID_PPV_ARGS(&composition_device));
-            if (FAILED(result)) return result;
-            result = composition_device->CreateTargetForHwnd(
-                window, TRUE, &composition_target);
-            if (FAILED(result)) return result;
-            result = composition_device->CreateVisual(&composition_visual);
-            if (FAILED(result)) return result;
-            result = composition_visual->SetContent(swap_chain.Get());
-            if (FAILED(result)) return result;
-            result = composition_target->SetRoot(composition_visual.Get());
-            if (FAILED(result)) return result;
-            result = composition_device->Commit();
-            if (FAILED(result)) return result;
-        } else {
-            result = dxgi_factory->CreateSwapChainForHwnd(
-                d3d_device.Get(), window, &swap_desc, nullptr, nullptr, &swap_chain);
+            dxgi_factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
         }
-        if (FAILED(result)) return result;
-        dxgi_factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
 
         D2D1_FACTORY_OPTIONS factory_options{};
 #if defined(_DEBUG)
@@ -441,7 +445,28 @@ struct Win32Renderer::Impl {
                                       IID_PPV_ARGS(&wic_factory));
         }
         if (FAILED(result)) return result;
-        return create_back_buffer();
+        return offscreen_mode ? create_offscreen_bitmap() : create_back_buffer();
+    }
+
+    HRESULT create_offscreen_bitmap() {
+        back_buffer.Reset();
+        readback_bitmap.Reset();
+        const auto size = D2D1::SizeU(std::max(width, 1U), std::max(height, 1U));
+        const auto pixel_format =
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
+        const auto target_properties = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_TARGET, pixel_format, dpi, dpi);
+        HRESULT result = d2d_context->CreateBitmap(size, nullptr, 0,
+                                                   &target_properties, &back_buffer);
+        if (FAILED(result)) return result;
+        const auto readback_properties = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            pixel_format, dpi, dpi);
+        result = d2d_context->CreateBitmap(size, nullptr, 0,
+                                           &readback_properties, &readback_bitmap);
+        if (FAILED(result)) return result;
+        d2d_context->SetTarget(back_buffer.Get());
+        return S_OK;
     }
 
     HRESULT create_back_buffer() {
@@ -607,6 +632,79 @@ bool Win32Renderer::initialize_composition(HWND window, float dpi, std::string& 
     return true;
 }
 
+bool Win32Renderer::initialize_offscreen(UINT width, UINT height, float dpi, std::string& error) {
+    shutdown();
+    if (width == 0 || height == 0) {
+        error = "Offscreen render size must be positive.";
+        return false;
+    }
+    impl_->offscreen_mode = true;
+    impl_->width = width;
+    impl_->height = height;
+    impl_->dpi = std::isfinite(dpi) && dpi > 0.0f ? dpi : 96.0f;
+    const HRESULT result = impl_->create_device_resources();
+    if (FAILED(result)) {
+        error = hresult_message(result, "Offscreen Direct2D initialization");
+        shutdown();
+        return false;
+    }
+    return true;
+}
+
+bool Win32Renderer::save_to_png(const std::filesystem::path& path, std::string& error) const noexcept {
+    if (!ready() || !impl_->offscreen_mode || !impl_->readback_bitmap || impl_->drawing) return false;
+    HRESULT result = impl_->readback_bitmap->CopyFromBitmap(
+        nullptr, impl_->back_buffer.Get(), nullptr);
+    if (FAILED(result)) {
+        error = hresult_message(result, "Offscreen bitmap copy");
+        return false;
+    }
+    D2D1_MAPPED_RECT mapped{};
+    result = impl_->readback_bitmap->Map(D2D1_MAP_OPTIONS_READ, &mapped);
+    if (FAILED(result)) {
+        error = hresult_message(result, "Offscreen bitmap read");
+        return false;
+    }
+
+    std::error_code directory_error;
+    std::filesystem::create_directories(path.parent_path(), directory_error);
+    ComPtr<IWICStream> stream;
+    result = directory_error ? E_FAIL : impl_->wic_factory->CreateStream(&stream);
+    if (SUCCEEDED(result)) result = stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE);
+    ComPtr<IWICBitmapEncoder> encoder;
+    if (SUCCEEDED(result)) {
+        result = impl_->wic_factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
+    }
+    if (SUCCEEDED(result)) result = encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache);
+    ComPtr<IWICBitmapFrameEncode> frame;
+    if (SUCCEEDED(result)) result = encoder->CreateNewFrame(&frame, nullptr);
+    if (SUCCEEDED(result)) result = frame->Initialize(nullptr);
+    if (SUCCEEDED(result)) result = frame->SetSize(impl_->width, impl_->height);
+    GUID pixel_format = GUID_WICPixelFormat32bppBGRA;
+    if (SUCCEEDED(result)) result = frame->SetPixelFormat(&pixel_format);
+    if (SUCCEEDED(result)) {
+        result = frame->WritePixels(
+            impl_->height, mapped.pitch,
+            static_cast<UINT>(static_cast<std::size_t>(mapped.pitch) * impl_->height),
+            mapped.bits);
+    }
+    impl_->readback_bitmap->Unmap();
+    if (FAILED(result)) {
+        error = directory_error ? "Unable to create the render output directory: " + directory_error.message()
+                                : hresult_message(result, "PNG encoding");
+        return false;
+    }
+    if (FAILED(frame->Commit())) {
+        error = hresult_message(frame->Commit(), "PNG frame commit");
+        return false;
+    }
+    if (FAILED(encoder->Commit())) {
+        error = hresult_message(encoder->Commit(), "PNG encoder commit");
+        return false;
+    }
+    return true;
+}
+
 bool Win32Renderer::resize(UINT width, UINT height, float dpi) noexcept {
     if (!ready() || width == 0 || height == 0) return false;
     impl_->width = width;
@@ -614,7 +712,12 @@ bool Win32Renderer::resize(UINT width, UINT height, float dpi) noexcept {
     impl_->dpi = std::isfinite(dpi) && dpi > 0.0f ? dpi : 96.0f;
     impl_->d2d_context->SetTarget(nullptr);
     impl_->back_buffer.Reset();
+    impl_->readback_bitmap.Reset();
     impl_->texture_brushes.clear();
+    if (impl_->offscreen_mode) {
+        impl_->d2d_context->SetDpi(impl_->dpi, impl_->dpi);
+        return SUCCEEDED(impl_->create_offscreen_bitmap());
+    }
     HRESULT result = impl_->swap_chain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
     if (FAILED(result)) return false;
     impl_->d2d_context->SetDpi(impl_->dpi, impl_->dpi);
@@ -642,6 +745,7 @@ HRESULT Win32Renderer::end_frame(bool vsync) noexcept {
     impl_->drawing = false;
     const HRESULT draw_result = impl_->d2d_context->EndDraw();
     if (FAILED(draw_result)) return draw_result;
+    if (impl_->offscreen_mode) return S_OK;
     return impl_->swap_chain->Present(vsync ? 1U : 0U, 0);
 }
 
@@ -662,6 +766,7 @@ void Win32Renderer::shutdown() noexcept {
     impl_->release_frost_all();
     if (impl_->d2d_context) impl_->d2d_context->SetTarget(nullptr);
     impl_->back_buffer.Reset();
+    impl_->readback_bitmap.Reset();
     impl_->d2d_context.Reset();
     impl_->d2d_device.Reset();
     impl_->d2d_factory.Reset();
@@ -681,10 +786,13 @@ void Win32Renderer::shutdown() noexcept {
     impl_->width = 0;
     impl_->height = 0;
     impl_->composition_mode = false;
+    impl_->offscreen_mode = false;
 }
 
 bool Win32Renderer::ready() const noexcept {
-    return impl_ && impl_->window && impl_->d2d_context && impl_->swap_chain && impl_->back_buffer;
+    return impl_ && impl_->d2d_context && impl_->back_buffer &&
+           ((impl_->window && impl_->swap_chain) ||
+            (impl_->offscreen_mode && impl_->readback_bitmap));
 }
 
 ResourceLoadResult Win32Renderer::load(std::string_view resource_root,

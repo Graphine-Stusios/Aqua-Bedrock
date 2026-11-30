@@ -112,6 +112,32 @@ if(WIN32)
                 "$<TARGET_FILE_DIR:aqua_ui_harness>/resources"
         COMMENT "Copying Aqua native UI resources beside the standalone harness"
     )
+
+    add_executable(aqua_ui_snapshots
+        Tools/ui_snapshots.cpp
+        Harness/harness_state.cpp
+    )
+    set_target_properties(aqua_ui_snapshots PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/dist"
+    )
+    foreach(configuration Debug Release RelWithDebInfo MinSizeRel)
+        string(TOUPPER "${configuration}" configuration_upper)
+        set_property(TARGET aqua_ui_snapshots PROPERTY
+            "RUNTIME_OUTPUT_DIRECTORY_${configuration_upper}" "${CMAKE_CURRENT_SOURCE_DIR}/dist")
+    endforeach()
+    target_include_directories(aqua_ui_snapshots PRIVATE Harness)
+    target_compile_definitions(aqua_ui_snapshots PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(aqua_ui_snapshots PRIVATE
+        aqua_windows_renderer
+        aqua_hud_modules
+        ole32
+    )
+    add_custom_command(TARGET aqua_ui_snapshots POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/Renderer/resources"
+                "$<TARGET_FILE_DIR:aqua_ui_snapshots>/resources"
+        COMMENT "Copying Aqua native UI resources beside the snapshot tool"
+    )
 endif()
 
 if(BUILD_TESTING)
