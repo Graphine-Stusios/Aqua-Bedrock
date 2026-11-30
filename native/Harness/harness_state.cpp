@@ -121,35 +121,12 @@ bool register_harness_modules(modules::ModuleRegistry& modules,
     auto keystroke_settings = shared_settings(white);
     keystroke_settings.insert(keystroke_settings.begin(), {
         toggle("show-space", "Space bar", "Show Space bar key state.", true),
-        toggle("show-mouse", "Mouse buttons", "Show LMB and RMB key states.", true),
-        toggle("show-cps", "Show CPS", "Show clicks per second on mouse buttons.", true)
+        toggle("show-sprint", "Sprint/Sneak", "Show Ctrl and Shift key states.", false)
     });
     if (!add_one(modules, hud_modules, hud_layout,
         {"hud.keystrokes", "Keystrokes", "Shows configured key states while Minecraft is focused.", "Input",
          true, std::move(keystroke_settings)},
-        HudDataSource::keystrokes, 0.035f, 0.375f, 0.43f, error)) return false;
-
-    auto cps_settings = shared_settings(aqua);
-    cps_settings.insert(cps_settings.begin(), {
-        toggle("show-left", "Left CPS", "Show clicks per second for the left mouse button.", true),
-        toggle("show-right", "Right CPS", "Show clicks per second for the right mouse button.", true),
-        slider("window-ms", "Window", "CPS measurement window in milliseconds.", 1000.0, 250.0, 2000.0)
-    });
-    if (!add_one(modules, hud_modules, hud_layout,
-        {"hud.cps", "CPS", "Counts left and right clicks while Minecraft is focused.", "Input",
-         false, std::move(cps_settings)},
-        HudDataSource::cps, 0.035f, 0.46f, 0.26f, error)) return false;
-
-    auto mouse_settings = shared_settings(white);
-    mouse_settings.insert(mouse_settings.begin(), {
-        toggle("show-left", "Left button", "Show left mouse button state.", true),
-        toggle("show-right", "Right button", "Show right mouse button state.", true),
-        toggle("show-middle", "Middle button", "Show middle mouse button state.", true)
-    });
-    if (!add_one(modules, hud_modules, hud_layout,
-        {"hud.mouse_buttons", "Mouse Buttons", "Shows mouse buttons pressed while Minecraft is focused.",
-         "Input", false, std::move(mouse_settings)},
-        HudDataSource::mouse_buttons, 0.035f, 0.545f, 0.27f, error)) return false;
+        HudDataSource::keystrokes, 0.035f, 0.375f, 0.28f, error)) return false;
 
     auto clock_settings = shared_settings(white);
     clock_settings.insert(clock_settings.begin(), {
@@ -162,23 +139,7 @@ bool register_harness_modules(modules::ModuleRegistry& modules,
          true, std::move(clock_settings)},
         HudDataSource::clock, 0.035f, 0.63f, 0.22f, error)) return false;
 
-    auto battery_settings = shared_settings(white);
-    battery_settings.insert(battery_settings.begin(),
-        toggle("show-remaining", "Time remaining", "Show Windows' remaining battery estimate when available.", true));
-    if (!add_one(modules, hud_modules, hud_layout,
-        {"hud.battery", "Battery & Power", "Battery percent, charging, and remaining time from Windows.",
-         "Utility", false, std::move(battery_settings)},
-        HudDataSource::battery_status, 0.035f, 0.715f, 0.35f, error)) return false;
-
-    auto watermark_settings = shared_settings(aqua);
-    watermark_settings.insert(watermark_settings.begin(), {
-        text("label", "Brand label", "Text displayed before the edition name.", "AQUA"),
-        toggle("show-edition", "Show edition", "Append BEDROCK to the watermark.", true)
-    });
-    if (!add_one(modules, hud_modules, hud_layout,
-        {"hud.watermark", "Aqua Watermark", "Editable Aqua Bedrock overlay branding.",
-         "Interface", true, std::move(watermark_settings)},
-        HudDataSource::watermark, 0.78f, 0.035f, 0.19f, error)) return false;
+    // Battery and watermark modules intentionally removed.
 
     // --- Stopwatch ---
     auto stopwatch_settings = shared_settings(white);

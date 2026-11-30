@@ -89,10 +89,12 @@ Color HudWidgetSettings::color(std::string_view module, std::string_view setting
 
 HudWidgetState make_hud_widget_state(const modules::ModuleRegistry& modules,
                                      const HudWidgetTelemetry& telemetry,
-                                     float screenshot_flash_alpha) {
+                                     float screenshot_flash_alpha,
+                                     float animation_time_seconds) {
     HudWidgetState state;
     state.telemetry = telemetry;
     state.screenshot_flash_alpha = std::clamp(screenshot_flash_alpha, 0.0f, 1.0f);
+    state.animation_time_seconds = animation_time_seconds;
     for (const auto& module : modules.modules()) {
         for (const auto& descriptor : module.settings) {
             if (const auto* value = std::get_if<bool>(&descriptor.value)) {
@@ -125,21 +127,20 @@ void draw_hud_widget(Canvas& canvas, HudStudio& studio, const HudElement& elemen
         state.settings.color(element.id, "background-color", hud_widget_surface);
 
     if (element.id == "hud.keystrokes") {
-        const bool show_mouse = state.settings.boolean(element.id, "show-mouse", true);
-        const bool show_cps = state.settings.boolean(element.id, "show-cps", true);
         const bool show_space = state.settings.boolean(element.id, "show-space", true);
-        constexpr float cap = 32.0f;
-        constexpr float gap = 4.0f;
+        const bool show_sprint = state.settings.boolean(element.id, "show-sprint", false);
+        constexpr float cap = 34.0f;
+        constexpr float gap = 5.0f;
+        constexpr float space_h = 28.0f;
+        constexpr float aux_h = 26.0f;
         const float grid_w = 3.0f * cap + 2.0f * gap;
-        const float mouse_h = cap * 0.9f;
-        const float space_h = cap * 0.78f;
         float grid_h = 2.0f * cap + gap;
-        if (show_mouse) grid_h += gap + mouse_h;
         if (show_space) grid_h += gap + space_h;
+        if (show_sprint) grid_h += gap + aux_h;
         if (!studio.set_content_size(element.id,
-                                      grid_w + 2.0f * hud_widget_padding_x,
-                                      grid_h + 2.0f * hud_widget_padding_y,
-                                      viewport.width, viewport.height)) {
+                                     grid_w + 2.0f * hud_widget_padding_x,
+                                     grid_h + 2.0f * hud_widget_padding_y,
+                                     viewport.width, viewport.height)) {
             return;
         }
         const auto bounds = HudStudio::element_bounds(element, screen);
@@ -151,61 +152,34 @@ void draw_hud_widget(Canvas& canvas, HudStudio& studio, const HudElement& elemen
         const float left = rect.x + hud_widget_padding_x * scale;
         float cursor_y = rect.y + hud_widget_padding_y * scale;
         const auto draw_cap = [&](float x, float y, float w, float h, std::string_view label,
-                                  std::string_view sublabel, bool pressed) {
-            const Color cap_background = pressed
-                ? Color{255, 255, 255, 255}
-                : Color{0, 0, 0, static_cast<std::uint8_t>(background_enabled ? 150 : 110)};
-            const Color cap_foreground = pressed ? Color{0, 0, 0, 255} : widget_color;
-            draw_surface(canvas, {x, y, w, h}, cap_background, opacity, scale);
-            const auto style = widget_text_style(
-                std::max(sublabel.empty() ? 11.5f : 10.5f, ui_min_font_size), cap_foreground, scale,
-                TextWeight::semibold);
+                                  bool pressed) {
+            const Color bg = pressed
+                ? with_opacity(widget_color, opacity)
+                : with_opacity(Color{255, 255, 255, static_cast<std::uint8_t>(background_enabled ? 28 : 20)}, opacity);
+            const Color fg = pressed ? Color{18, 18, 18, 255} : widget_color;
+            canvas.fill_rounded_rect({x, y, w, h}, bg, 7.0f * scale);
+            const auto style = widget_text_style(12.0f, fg, scale, TextWeight::semibold);
             const auto metrics = canvas.measure_text(label, style);
-            if (sublabel.empty()) {
-                draw_shadowed_text(canvas,
-                                   {x + (w - metrics.width) * 0.5f,
-                                    y + (h - metrics.height) * 0.5f},
-                                   label, style, opacity, scale);
-                return;
-            }
-            const auto sub_style = widget_text_style(ui_min_font_size, cap_foreground, scale,
-                                                     TextWeight::regular);
-            const auto sub_metrics = canvas.measure_text(sublabel, sub_style);
-            const float total_h = metrics.height + sub_metrics.height;
-            const float start_y = y + (h - total_h) * 0.5f;
-            draw_shadowed_text(canvas, {x + (w - metrics.width) * 0.5f, start_y},
-                               label, style, opacity, scale);
-            draw_shadowed_text(canvas, {x + (w - sub_metrics.width) * 0.5f,
-                                        start_y + metrics.height},
-                               sublabel, sub_style, opacity, scale);
+            draw_shadowed_text(canvas,
+                               {x + (w - metrics.width) * 0.5f, y + (h - metrics.height) * 0.5f},
+                               label, style, pressed ? opacity * 0.15f : opacity, scale);
         };
 
-        draw_cap(left + s_cap + s_gap, cursor_y, s_cap, s_cap, "W", {},
-                 state.telemetry.keys_down[0x57]);
+        draw_cap(left + s_cap + s_gap, cursor_y, s_cap, s_cap, "W", state.telemetry.keys_down[0x57]);
         cursor_y += s_cap + s_gap;
-        draw_cap(left, cursor_y, s_cap, s_cap, "A", {}, state.telemetry.keys_down[0x41]);
-        draw_cap(left + s_cap + s_gap, cursor_y, s_cap, s_cap, "S", {},
-                 state.telemetry.keys_down[0x53]);
-        draw_cap(left + 2.0f * (s_cap + s_gap), cursor_y, s_cap, s_cap, "D", {},
-                 state.telemetry.keys_down[0x44]);
+        draw_cap(left, cursor_y, s_cap, s_cap, "A", state.telemetry.keys_down[0x41]);
+        draw_cap(left + s_cap + s_gap, cursor_y, s_cap, s_cap, "S", state.telemetry.keys_down[0x53]);
+        draw_cap(left + 2.0f * (s_cap + s_gap), cursor_y, s_cap, s_cap, "D", state.telemetry.keys_down[0x44]);
         cursor_y += s_cap + s_gap;
-
-        if (show_mouse) {
-            const float s_mouse_h = mouse_h * scale;
-            const float mouse_w = (grid_w * scale - s_gap) * 0.5f;
-            const std::string left_cps = show_cps
-                ? std::to_string(state.telemetry.left_cps) + " CPS" : std::string{};
-            const std::string right_cps = show_cps
-                ? std::to_string(state.telemetry.right_cps) + " CPS" : std::string{};
-            draw_cap(left, cursor_y, mouse_w, s_mouse_h, "LMB", left_cps,
-                     state.telemetry.left_mouse_down);
-            draw_cap(left + mouse_w + s_gap, cursor_y, mouse_w, s_mouse_h, "RMB", right_cps,
-                     state.telemetry.right_mouse_down);
-            cursor_y += s_mouse_h + s_gap;
-        }
         if (show_space) {
-            draw_cap(left, cursor_y, grid_w * scale, space_h * scale, "SPACE", {},
-                     state.telemetry.keys_down[0x20]);
+            draw_cap(left, cursor_y, grid_w * scale, space_h * scale, "SPACE", state.telemetry.keys_down[0x20]);
+            cursor_y += space_h * scale + s_gap;
+        }
+        if (show_sprint) {
+            const float half_w = (grid_w * scale - s_gap) * 0.5f;
+            draw_cap(left, cursor_y, half_w, aux_h * scale, "CTRL", state.telemetry.keys_down[0x11]);
+            draw_cap(left + half_w + s_gap, cursor_y, half_w, aux_h * scale, "SHIFT",
+                     state.telemetry.keys_down[0x10]);
         }
         return;
     }
@@ -276,6 +250,102 @@ void draw_hud_widget(Canvas& canvas, HudStudio& studio, const HudElement& elemen
                             bounds.y + hud_widget_padding_y * scale},
                            "SCREENSHOT SAVED", style,
                            opacity * state.screenshot_flash_alpha, scale);
+        return;
+    }
+
+    if (element.id == "hud.now_playing") {
+        const bool show_artist = state.settings.boolean(element.id, "show-artist", true);
+        const auto contains_ci = [](std::string_view haystack, std::string_view needle) {
+            if (needle.empty() || needle.size() > haystack.size()) return false;
+            for (std::size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+                bool ok = true;
+                for (std::size_t j = 0; j < needle.size(); ++j) {
+                    const char a = haystack[i + j] >= 'A' && haystack[i + j] <= 'Z'
+                        ? static_cast<char>(haystack[i + j] - 'A' + 'a') : haystack[i + j];
+                    const char b = needle[j] >= 'A' && needle[j] <= 'Z'
+                        ? static_cast<char>(needle[j] - 'A' + 'a') : needle[j];
+                    if (a != b) { ok = false; break; }
+                }
+                if (ok) return true;
+            }
+            return false;
+        };
+
+        const std::string_view source = state.telemetry.now_playing_source;
+        const bool is_spotify = contains_ci(source, "spotify");
+        const bool is_youtube = contains_ci(source, "youtube");
+        const Color source_color = is_spotify ? Color{30, 215, 96, 255}
+                                 : is_youtube ? Color{255, 72, 72, 255}
+                                              : widget_color;
+        const std::string_view source_label = is_spotify ? "SPOTIFY"
+                                            : is_youtube ? "YOUTUBE"
+                                                         : "MEDIA";
+
+        constexpr float card_w = 280.0f;
+        constexpr float card_h = 72.0f;
+        if (!studio.set_content_size(element.id, card_w, card_h,
+                                     viewport.width, viewport.height)) {
+            return;
+        }
+        const auto bounds = HudStudio::element_bounds(element, screen);
+        const Rect rect{bounds.x, bounds.y, bounds.width, bounds.height};
+        if (background_enabled) draw_surface(canvas, rect, background_color, opacity, scale);
+
+        // Animated accent bar at bottom
+        const float t = state.animation_time_seconds;
+        const float pulse = 0.5f + 0.5f * std::sin(t * 2.2f);
+        const Rect accent_bar{rect.x + 10.0f * scale, rect.y + rect.height - 6.0f * scale,
+                              (rect.width - 20.0f * scale) * (0.35f + 0.65f * pulse), 2.5f * scale};
+        canvas.fill_rounded_rect(accent_bar, with_opacity(source_color, opacity * 0.9f), 2.0f * scale);
+
+        // Source badge
+        const Rect badge{rect.x + 10.0f * scale, rect.y + 10.0f * scale, 42.0f * scale, 42.0f * scale};
+        canvas.fill_rounded_rect(badge, with_opacity(source_color, opacity * 0.22f), 10.0f * scale);
+        canvas.fill_rounded_rect({badge.x, badge.y, badge.width, badge.height},
+                                 with_opacity(source_color, opacity * 0.08f), 10.0f * scale);
+        const std::string_view badge_text = is_spotify ? "S" : is_youtube ? "Y" : "♪";
+        const auto badge_style = widget_text_style(18.0f, source_color, scale, TextWeight::semibold);
+        const auto badge_metrics = canvas.measure_text(badge_text, badge_style);
+        draw_shadowed_text(canvas,
+                           {badge.x + (badge.width - badge_metrics.width) * 0.5f,
+                            badge.y + (badge.height - badge_metrics.height) * 0.5f},
+                           badge_text, badge_style, opacity, scale);
+
+        const float text_x = badge.x + badge.width + 10.0f * scale;
+        const float text_w = rect.x + rect.width - text_x - 12.0f * scale;
+        const std::string_view title = state.telemetry.now_playing_available
+            ? std::string_view(state.telemetry.now_playing_title) : "Nothing playing";
+        const std::string_view artist = (state.telemetry.now_playing_available && show_artist)
+            ? std::string_view(state.telemetry.now_playing_artist) : std::string_view{};
+
+        const auto source_style = widget_text_style(9.5f, source_color, scale, TextWeight::semibold);
+        draw_shadowed_text(canvas, {text_x, rect.y + 10.0f * scale}, source_label, source_style, opacity, scale);
+
+        const auto title_style = widget_text_style(13.0f, widget_color, scale, TextWeight::semibold);
+        TextStyle title_draw = title_style;
+        title_draw.max_width = text_w;
+        title_draw.wrap = false;
+        draw_shadowed_text(canvas, {text_x, rect.y + 24.0f * scale}, title, title_draw, opacity, scale);
+
+        if (!artist.empty()) {
+            auto artist_style = widget_text_style(11.0f, Color{210, 210, 210, 255}, scale, TextWeight::regular);
+            artist_style.max_width = text_w;
+            artist_style.wrap = false;
+            draw_shadowed_text(canvas, {text_x, rect.y + 42.0f * scale}, artist, artist_style, opacity, scale);
+        }
+
+        // Animated equalizer bars when playing
+        if (state.telemetry.now_playing_available) {
+            const float bars_x = rect.x + rect.width - 34.0f * scale;
+            const float bars_bottom = rect.y + rect.height - 14.0f * scale;
+            for (int i = 0; i < 3; ++i) {
+                const float phase = t * 4.0f + static_cast<float>(i) * 1.1f;
+                const float h = (4.0f + 10.0f * (0.5f + 0.5f * std::sin(phase))) * scale;
+                canvas.fill_rounded_rect(
+                    {bars_x + static_cast<float>(i) * 7.0f * scale, bars_bottom - h, 4.0f * scale, h},
+                    with_opacity(source_color, opacity * 0.85f), 2.0f * scale);
+            }
+        }
         return;
     }
 

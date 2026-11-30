@@ -1116,31 +1116,7 @@ void test_hud_module_telemetry() {
     require(hud.display_text("hud.session_timer") == "SESSION 1:01",
             "session timer should respect its show-seconds setting");
 
-    ModuleDescriptor watermark{
-        "hud.watermark", "Aqua Watermark", "Local client branding.", "Client", true,
-        {
-            {"label", "Label", "Brand label.", SettingKind::text,
-             std::string("AQUA"), std::string("AQUA"), {}, false},
-            {"show-edition", "Show edition", "Append edition.", SettingKind::toggle,
-             true, true, {}, false}
-        }
-    };
-    require(modules.register_module(std::move(watermark)) == RegistryError::none,
-            "Aqua watermark module should register");
-    HudModuleRegistry watermark_hud;
-    require(watermark_hud.register_module({"hud.watermark", "Aqua Watermark",
-                                           HudDataSource::watermark, false}),
-            "Aqua watermark display should register");
-    watermark_hud.update(modules, telemetry);
-    require(watermark_hud.display_text("hud.watermark") == "AQUA  BEDROCK",
-            "watermark should render its default brand and edition");
-    require(modules.set_value("hud.watermark", "label", std::string("Aqua")) == RegistryError::none,
-            "watermark label should be configurable");
-    require(modules.set_value("hud.watermark", "show-edition", false) == RegistryError::none,
-            "watermark edition visibility should be configurable");
-    watermark_hud.update(modules, telemetry);
-    require(watermark_hud.display_text("hud.watermark") == "Aqua",
-            "watermark settings must affect its output");
+
 }
 
 
@@ -1153,9 +1129,9 @@ void test_standalone_harness_catalog() {
     std::string error;
     require(aqua::harness::register_harness_modules(modules, hud_modules, layout, error),
             "standalone harness module catalog should register cleanly");
-    require(modules.modules().size() == 16 && hud_modules.modules().size() == 16 &&
-            layout.elements().size() == 16,
-            "catalogue should contain all 16 modules with runtime implementations");
+    require(modules.modules().size() == 12 && hud_modules.modules().size() == 12 &&
+            layout.elements().size() == 12,
+            "catalogue should contain all registered harness modules with runtime implementations");
     require(std::all_of(modules.modules().begin(), modules.modules().end(),
                 [](const auto& module) {
                     return !module.description.empty() && module.description.size() <= 60 &&
@@ -1165,11 +1141,8 @@ void test_standalone_harness_catalog() {
             "catalogue cards should have concise descriptions and functional settings");
 
     const auto* fps = modules.find_module("hud.fps");
-    const auto* watermark = modules.find_module("hud.watermark");
     require(fps != nullptr && fps->category == "Performance",
             "measured FPS should be organized under Performance");
-    require(watermark != nullptr && watermark->category == "Interface" && watermark->enabled,
-            "Aqua watermark should be an enabled Interface utility");
 
     hud_modules.update(modules, aqua::modules::HarnessTelemetry{});
     require(hud_modules.display_text("hud.fps").find("FPS —") == 0,
@@ -1193,8 +1166,6 @@ void test_standalone_harness_catalog() {
     hud_modules.update(modules, telemetry);
     require(hud_modules.display_text("hud.fps").starts_with("FPS 120"),
             "FPS HUD should use measured harness telemetry");
-    require(hud_modules.display_text("hud.watermark") == "AQUA  BEDROCK",
-            "registered watermark should have a real display implementation");
     require(hud_modules.display_text("hud.clock") == "CLOCK 13:04:05" &&
             !hud_modules.simulated("hud.clock"),
             "clock HUD should use local wall time, not simulated game data");
@@ -1228,10 +1199,6 @@ void test_standalone_harness_catalog() {
     require(layout.elements().front().enabled && modules.find_module("hud.fps")->enabled,
             "HUD element list should allow re-enabling a disabled element");
 
-    const auto watermark_element = std::find_if(layout.elements().begin(), layout.elements().end(),
-        [](const aqua::ui::HudElement& element) { return element.id == "hud.watermark"; });
-    require(watermark_element != layout.elements().end() && watermark_element->x >= 0.75f,
-            "watermark should be positioned toward the right side of the harness viewport");
 }
 
 void test_empty_and_scaled_layouts() {

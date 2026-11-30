@@ -11,6 +11,7 @@ struct NowPlayingInfo {
     bool available{false};
     std::string title;
     std::string artist;
+    std::string source_app; // AUMID or app identifier
 };
 
 class NowPlayingMonitor {

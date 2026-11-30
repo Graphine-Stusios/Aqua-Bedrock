@@ -452,22 +452,24 @@ public:
             IsWindowVisible(target_window_) && !IsIconic(target_window_) &&
             aqua::harness::overlay::client_bounds(target_window_, bounds);
         const HWND foreground = GetForegroundWindow();
-        update_game_input_focus(foreground == target_window_);
         const bool target_focused =
             aqua::harness::overlay::overlay_foreground_is_allowed(
                 foreground, target_window_, window_);
+        update_game_input_focus(foreground == target_window_);
         const auto toggle_key = static_cast<int>(gui_.gui_toggle_key());
         const bool toggle_key_down = toggle_key != 0 &&
             (GetAsyncKeyState(toggle_key) & 0x8000) != 0;
         const bool toggle_key_pressed = toggle_key_down && !overlay_toggle_key_down_;
         overlay_toggle_key_down_ = toggle_key_down;
-        if (target_visible && target_focused && toggle_key_pressed &&
+        if (target_visible && (target_focused || gui_.target_visible()) && toggle_key_pressed &&
             (!gui_.target_visible() || !gui_.capturing_keybind())) {
             if (emote_wheel_.is_open()) close_emote_wheel(false);
-            set_overlay_gui_open(!gui_.target_visible(), true);
+            set_overlay_gui_open(!gui_.target_visible(), target_focused);
         }
         update_emote_wheel_input(target_visible, target_focused);
-        const bool should_show = target_visible && target_focused;
+        // Keep overlay visible while Minecraft is visible; don't hide/close menu just because
+        // another app took focus.
+        const bool should_show = target_visible;
 
         if (!should_show) {
             if (gui_.target_visible()) set_overlay_gui_open(false, false);
@@ -559,7 +561,7 @@ public:
             if (input_state_.press_mouse_button(aqua::input::MouseButton::left)) {
                 SetCapture(window_);
                 sync_input_telemetry();
-                if (!overlay_mode_) record_click(left_clicks_);
+
                 send_pointer(aqua::input::EventType::pointer_down, aqua::input::MouseButton::left,
                              GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
             }
@@ -568,7 +570,7 @@ public:
             if (input_state_.press_mouse_button(aqua::input::MouseButton::right)) {
                 SetCapture(window_);
                 sync_input_telemetry();
-                if (!overlay_mode_) record_click(right_clicks_);
+
                 send_pointer(aqua::input::EventType::pointer_down, aqua::input::MouseButton::right,
                              GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
             }
@@ -618,7 +620,7 @@ public:
             return 0;
         case WM_KILLFOCUS:
             release_all_inputs();
-            if (overlay_mode_ && gui_.target_visible()) set_overlay_gui_open(false, false);
+            // Keep menu open even if focus moves away; only close via explicit close actions.
             if (emote_wheel_.is_open()) close_emote_wheel(false, false);
             return 0;
         case WM_ACTIVATEAPP:
@@ -983,16 +985,6 @@ private:
         dispatch_gui_event(event);
     }
 
-    void record_click(std::deque<Clock::time_point>& clicks) {
-        const auto now = Clock::now();
-        clicks.push_back(now);
-        prune_clicks(clicks, now, 2s);
-    }
-
-    static void prune_clicks(std::deque<Clock::time_point>& clicks, Clock::time_point now,
-                             std::chrono::milliseconds window) {
-        while (!clicks.empty() && now - clicks.front() > window) clicks.pop_front();
-    }
 
     const aqua::modules::SettingDescriptor* setting(std::string_view module_id,
                                                      std::string_view setting_id) const noexcept {
@@ -1157,6 +1149,7 @@ private:
         telemetry_.now_playing_available = np.available;
         telemetry_.now_playing_title = np.title;
         telemetry_.now_playing_artist = np.artist;
+        telemetry_.now_playing_source = np.source_app;
     }
 
     void take_screenshot() {
@@ -1249,22 +1242,8 @@ private:
         telemetry_.local_minute = static_cast<std::uint8_t>(local_time.wMinute);
         telemetry_.local_second = static_cast<std::uint8_t>(local_time.wSecond);
 
-        const auto* cps_setting = setting("hud.cps", "window-ms");
-        const double cps_window_ms = cps_setting != nullptr && std::holds_alternative<double>(cps_setting->value)
-            ? std::get<double>(cps_setting->value) : 1000.0;
-        const auto window = std::chrono::duration_cast<Clock::duration>(
-            std::chrono::duration<double, std::milli>(cps_window_ms));
-        prune_clicks(left_clicks_, now, std::chrono::milliseconds(2000));
-        prune_clicks(right_clicks_, now, std::chrono::milliseconds(2000));
-        const auto count_in_window = [now, window](const auto& clicks) {
-            return static_cast<std::uint32_t>(std::count_if(clicks.begin(), clicks.end(),
-                [now, window](Clock::time_point click) { return now - click <= window; }));
-        };
-        const double multiplier = cps_window_ms > 0.0 ? 1000.0 / cps_window_ms : 1.0;
-        telemetry_.left_cps = static_cast<std::uint32_t>(
-            std::lround(static_cast<double>(count_in_window(left_clicks_)) * multiplier));
-        telemetry_.right_cps = static_cast<std::uint32_t>(
-            std::lround(static_cast<double>(count_in_window(right_clicks_)) * multiplier));
+        telemetry_.left_cps = 0;
+        telemetry_.right_cps = 0;
         if (!overlay_mode_) {
             telemetry_.left_mouse_down =
                 input_state_.is_mouse_button_down(aqua::input::MouseButton::left);
@@ -1317,6 +1296,10 @@ private:
         hud_telemetry.right_cps = telemetry_.right_cps;
         hud_telemetry.left_mouse_down = telemetry_.left_mouse_down;
         hud_telemetry.right_mouse_down = telemetry_.right_mouse_down;
+        hud_telemetry.now_playing_available = telemetry_.now_playing_available;
+        hud_telemetry.now_playing_title = telemetry_.now_playing_title;
+        hud_telemetry.now_playing_artist = telemetry_.now_playing_artist;
+        hud_telemetry.now_playing_source = telemetry_.now_playing_source;
 
         float screenshot_alpha = 0.0f;
         if (screenshot_taken_) {
@@ -1329,8 +1312,10 @@ private:
             }
         }
 
+        const auto animation_time = std::chrono::duration<float>(
+            Clock::now() - startup_time_).count();
         const auto state = aqua::ui::make_hud_widget_state(
-            modules_, hud_telemetry, screenshot_alpha);
+            modules_, hud_telemetry, screenshot_alpha, animation_time);
         aqua::ui::draw_hud_widgets(renderer_, gui_.hud_studio(), viewport, state);
     }
 
@@ -1444,12 +1429,10 @@ private:
         }
         telemetry_.minecraft_foreground = true;
         bool* button_state = nullptr;
-        std::deque<Clock::time_point>* clicks = nullptr;
         bool pressed = false;
         switch (message) {
         case WM_LBUTTONDOWN:
             button_state = &telemetry_.left_mouse_down;
-            clicks = &left_clicks_;
             pressed = true;
             break;
         case WM_LBUTTONUP:
@@ -1457,7 +1440,6 @@ private:
             break;
         case WM_RBUTTONDOWN:
             button_state = &telemetry_.right_mouse_down;
-            clicks = &right_clicks_;
             pressed = true;
             break;
         case WM_RBUTTONUP:
@@ -1474,7 +1456,6 @@ private:
             return;
         }
         if (button_state == nullptr) return;
-        if (pressed && !*button_state && clicks != nullptr) record_click(*clicks);
         *button_state = pressed;
     }
 
@@ -1483,8 +1464,6 @@ private:
         telemetry_.left_mouse_down = false;
         telemetry_.right_mouse_down = false;
         telemetry_.middle_mouse_down = false;
-        left_clicks_.clear();
-        right_clicks_.clear();
         telemetry_.left_cps = 0;
         telemetry_.right_cps = 0;
     }
@@ -1690,8 +1669,8 @@ private:
     aqua::harness::ConfigStore config_;
     std::filesystem::path profile_directory_;
     std::filesystem::path emote_catalog_path_;
-    std::deque<Clock::time_point> left_clicks_;
-    std::deque<Clock::time_point> right_clicks_;
+
+    Clock::time_point startup_time_{Clock::now()};
     Clock::time_point last_frame_;
     Clock::time_point last_process_sample_{};
     Clock::time_point last_process_cpu_sample_{};
@@ -1758,8 +1737,9 @@ int run_standalone(HINSTANCE instance, int show_command) {
 
     RECT bounds{0, 0, 1280, 720};
     const DWORD style = WS_OVERLAPPEDWINDOW;
-    AdjustWindowRectExForDpi(&bounds, style, FALSE, 0, 96);
-    HWND window = CreateWindowExW(0, window_class_name, window_title, style,
+    constexpr DWORD extended_style = WS_EX_TOOLWINDOW;
+    AdjustWindowRectExForDpi(&bounds, style, FALSE, extended_style, 96);
+    HWND window = CreateWindowExW(extended_style, window_class_name, window_title, style,
                                   CW_USEDEFAULT, CW_USEDEFAULT,
                                   bounds.right - bounds.left, bounds.bottom - bounds.top,
                                   nullptr, nullptr, instance, &app);

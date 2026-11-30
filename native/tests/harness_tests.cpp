@@ -49,25 +49,21 @@ void test_hud_module_data_labels() {
     aqua::modules::HudModuleRegistry hud;
     aqua::ui::ClickGui gui;
     require(register_state(modules, gui, hud), "default harness modules should register");
-    require(modules.modules().size() == 16 && hud.modules().size() == 16,
-            "catalogue should contain all 16 modules with runtime implementations");
+    require(modules.modules().size() == 12 && hud.modules().size() == 12,
+            "catalogue should contain all registered harness modules with runtime implementations");
 
     hud.update(modules, aqua::modules::HarnessTelemetry{});
     require(hud.display_text("hud.fps").find("FPS —") == 0,
             "FPS must report unavailable until Minecraft present telemetry exists");
     require(hud.display_text("hud.session_timer") == "SESSION —",
             "session timer must show a clean unavailable state without Minecraft");
-    require(hud.display_text("hud.battery").empty(),
-            "unavailable HUD telemetry must render cleanly");
     auto companion_idle = aqua::modules::HarnessTelemetry{};
     companion_idle.companion_overlay = true;
     companion_idle.minecraft_running = true;
     companion_idle.keyboard_input_hook_available = true;
     companion_idle.mouse_input_hook_available = true;
     hud.update(modules, companion_idle);
-    require(hud.display_text("hud.keystrokes").empty() &&
-            hud.display_text("hud.cps").empty() &&
-            hud.display_text("hud.mouse_buttons").empty(),
+    require(hud.display_text("hud.keystrokes").empty(),
             "game input modules must not display values while Minecraft is unfocused");
 
     require(modules.set_value("hud.fps", "show-frame-time", true) ==
@@ -119,15 +115,8 @@ void test_hud_module_data_labels() {
             "FPS should be derived from harness telemetry");
     require(hud.display_text("hud.session_timer") == "SESSION 1:01:01",
             "session timer should format elapsed Minecraft process time");
-    require(hud.display_text("hud.battery") ==
-                "POWER 75% battery  1:01:01 remaining",
-            "battery HUD should display Windows-reported power values");
     require(hud.display_text("hud.keystrokes").find("[W]") != std::string_view::npos,
             "keystrokes should reflect actual harness input");
-    require(hud.display_text("hud.cps") == "CPS L 3  R 1" &&
-            hud.display_text("hud.mouse_buttons") ==
-                "MOUSE LMB:1  RMB:0  MMB:1",
-            "CPS and mouse button widgets should reflect input");
     require(hud.display_text("hud.stopwatch") == "STOPWATCH 01:05.43",
             "stopwatch should format elapsed time");
     require(hud.display_text("hud.countdown") == "TIMER 01:30",
@@ -144,9 +133,6 @@ void test_hud_module_data_labels() {
             "crosshair is rendered graphically without text");
     require(hud.display_text("hud.fps").find("[SIM] ") != 0,
             "measured harness data must not be labeled simulated");
-    require(hud.display_text("hud.watermark") == "AQUA  BEDROCK" &&
-            hud.display_text("hud.watermark").find("[SIM] ") != 0,
-            "the configurable Aqua watermark should be real harness UI, not simulated data");
     require(hud.display_text("hud.clock") == "CLOCK 13:04:05",
             "clock display should use the supplied local wall-clock values");
     require(modules.set_value("hud.clock", "format", std::string("12-hour")) ==
@@ -154,13 +140,9 @@ void test_hud_module_data_labels() {
             modules.set_value("hud.session_timer", "prefix", std::string("PLAY")) ==
                 aqua::modules::RegistryError::none,
             "dropdown and text settings should accept valid values");
-    require(modules.set_value("hud.battery", "show-remaining", false) ==
-                aqua::modules::RegistryError::none,
-            "power settings should accept valid values");
     hud.update(modules, telemetry);
     require(hud.display_text("hud.clock") == "CLOCK 01:04:05 PM" &&
-            hud.display_text("hud.session_timer") == "PLAY 1:01:01" &&
-            hud.display_text("hud.battery") == "POWER 75% battery",
+            hud.display_text("hud.session_timer") == "PLAY 1:01:01",
             "module settings should change their corresponding HUD output");
     require(modules.set_value("hud.clock", "show-seconds", false) ==
                 aqua::modules::RegistryError::none,

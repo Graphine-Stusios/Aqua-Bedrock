@@ -16,11 +16,7 @@ enum class HudDataSource {
     fps,
     session_timer,
     keystrokes,
-    cps,
-    mouse_buttons,
     clock,
-    battery_status,
-    watermark,
     stopwatch,
     countdown,
     now_playing,
@@ -75,6 +71,7 @@ struct HarnessTelemetry {
     // Now Playing
     std::string now_playing_title;
     std::string now_playing_artist;
+    std::string now_playing_source;
     bool now_playing_available{};
 
     // Key press history

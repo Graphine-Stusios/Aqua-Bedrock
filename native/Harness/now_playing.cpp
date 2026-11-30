@@ -52,6 +52,7 @@ void NowPlayingMonitor::worker() {
                     if (props) {
                         next.title = to_utf8(props.Title());
                         next.artist = to_utf8(props.Artist());
+                        next.source_app = to_utf8(session.SourceAppUserModelId());
                         next.available = !next.title.empty();
                     }
                 }

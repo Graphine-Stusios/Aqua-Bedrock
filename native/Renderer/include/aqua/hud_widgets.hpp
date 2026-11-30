@@ -46,17 +46,23 @@ struct HudWidgetTelemetry {
     std::uint32_t right_cps{};
     bool left_mouse_down{};
     bool right_mouse_down{};
+    bool now_playing_available{};
+    std::string now_playing_title;
+    std::string now_playing_artist;
+    std::string now_playing_source;
 };
 
 struct HudWidgetState {
     HudWidgetSettings settings;
     HudWidgetTelemetry telemetry;
     float screenshot_flash_alpha{};
+    float animation_time_seconds{};
 };
 
 HudWidgetState make_hud_widget_state(const modules::ModuleRegistry& modules,
                                      const HudWidgetTelemetry& telemetry,
-                                     float screenshot_flash_alpha);
+                                     float screenshot_flash_alpha,
+                                     float animation_time_seconds = 0.0f);
 
 void draw_hud_widget(Canvas& canvas, HudStudio& studio, const HudElement& element,
                      Viewport viewport, const HudWidgetState& state);

@@ -57,9 +57,6 @@ void test_foreground_input_is_independent_of_process_status() {
     std::string error;
     require(aqua::harness::register_harness_modules(modules, hud, gui.hud_studio(), error),
             "HUD modules should register for foreground-input verification");
-    require(modules.set_enabled("hud.cps", true) == aqua::modules::RegistryError::none,
-            "CPS module should enable for the foreground-input check");
-
     aqua::modules::HarnessTelemetry telemetry;
     telemetry.companion_overlay = true;
     telemetry.minecraft_running = false;
@@ -67,10 +64,8 @@ void test_foreground_input_is_independent_of_process_status() {
     telemetry.keyboard_input_hook_available = true;
     telemetry.mouse_input_hook_available = true;
     telemetry.keys_down[0x57] = true;
-    telemetry.left_cps = 2;
     hud.update(modules, telemetry);
-    require(hud.display_text("hud.keystrokes").find("[W]") != std::string_view::npos &&
-            hud.display_text("hud.cps") == "CPS L 2  R 0",
+    require(hud.display_text("hud.keystrokes").find("[W]") != std::string_view::npos,
             "foreground input widgets must not depend on process-status telemetry");
 }
 

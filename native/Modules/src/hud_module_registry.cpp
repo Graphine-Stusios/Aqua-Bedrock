@@ -90,47 +90,22 @@ void append_keystrokes(std::string& result, const HarnessTelemetry& telemetry,
         result.push_back(']');
         result.push_back(' ');
     }
-    const auto append_optional = [&](std::string_view setting_id, std::uint8_t key, std::string_view label) {
+    const auto append_optional = [&](std::string_view setting_id, std::uint8_t key,
+                                     std::string_view label) {
         if (!bool_setting(modules, id, setting_id, true)) return;
         result.append(label);
         result.push_back(':');
         result.push_back(telemetry.keys_down[key] ? '1' : '0');
         result.push_back(' ');
     };
-    append_optional("show-space", 0x20, "SPC");
-    append_optional("show-shift", 0x10, "SHF");
-    append_optional("show-control", 0x11, "CTL");
-    result.append("LMB:");
-    result.push_back(telemetry.left_mouse_down ? '1' : '0');
-    result.append(" RMB:");
-    result.push_back(telemetry.right_mouse_down ? '1' : '0');
+    append_optional("show-space", 0x20, "SPACE");
+    if (bool_setting(modules, id, "show-sprint", false)) {
+        append_optional("show-sprint", 0x11, "CTRL");
+        append_optional("show-sprint", 0x10, "SHIFT");
+    }
 }
 
-void append_cps(std::string& result, const HarnessTelemetry& telemetry,
-                const ModuleRegistry& modules, std::string_view id) {
-    if (telemetry.companion_overlay) {
-        if (!telemetry.mouse_input_hook_available) {
-            result.clear();
-            return;
-        }
-        if (!telemetry.minecraft_foreground) {
-            result.clear();
-            return;
-        }
-    }
-    result.append("CPS ");
-    const bool show_left = bool_setting(modules, id, "show-left", true);
-    const bool show_right = bool_setting(modules, id, "show-right", true);
-    if (show_left) {
-        result.append("L ");
-        append_uint(result, telemetry.left_cps);
-    }
-    if (show_left && show_right) result.append("  ");
-    if (show_right) {
-        result.append("R ");
-        append_uint(result, telemetry.right_cps);
-    }
-}
+
 
 void build_text(std::string& result, const HudModuleDescriptor& descriptor,
                 const ModuleRegistry& modules, const HarnessTelemetry& telemetry) {
@@ -178,36 +153,6 @@ void build_text(std::string& result, const HudModuleDescriptor& descriptor,
     case HudDataSource::keystrokes:
         append_keystrokes(result, telemetry, modules, descriptor.id);
         return;
-    case HudDataSource::cps:
-        append_cps(result, telemetry, modules, descriptor.id);
-        return;
-    case HudDataSource::mouse_buttons: {
-        if (telemetry.companion_overlay) {
-            if (!telemetry.mouse_input_hook_available) {
-                result.clear();
-                return;
-            }
-            if (!telemetry.minecraft_foreground) {
-                result.clear();
-                return;
-            }
-        }
-        result.append("MOUSE ");
-        bool first = true;
-        const auto append_button = [&](std::string_view label, bool down,
-                                       std::string_view setting_id) {
-            if (!bool_setting(modules, descriptor.id, setting_id, true)) return;
-            if (!first) result.append("  ");
-            first = false;
-            result.append(label);
-            result.push_back(':');
-            result.push_back(down ? '1' : '0');
-        };
-        append_button("LMB", telemetry.left_mouse_down, "show-left");
-        append_button("RMB", telemetry.right_mouse_down, "show-right");
-        append_button("MMB", telemetry.middle_mouse_down, "show-middle");
-        return;
-    }
     case HudDataSource::clock: {
         const auto* format_setting = setting(modules, descriptor.id, "format");
         const auto* format = format_setting == nullptr
@@ -228,46 +173,6 @@ void build_text(std::string& result, const HudModuleDescriptor& descriptor,
         }
         if (twelve_hour) {
             result.append(telemetry.local_hour < 12 ? " AM" : " PM");
-        }
-        return;
-    }
-    case HudDataSource::battery_status: {
-        if (!telemetry.battery_status_available) {
-            result.clear();
-            return;
-        }
-        result.append("POWER ");
-        if (telemetry.battery_present && telemetry.battery_percent <= 100) {
-            append_uint(result, telemetry.battery_percent);
-            result.push_back('%');
-            result.append(telemetry.battery_charging ? " charging" : " battery");
-        } else if (telemetry.ac_power) {
-            result.append("AC - no battery");
-        } else {
-            result.append("n/a - battery status unavailable");
-            return;
-        }
-        if (telemetry.battery_present &&
-            bool_setting(modules, descriptor.id, "show-remaining", true)) {
-            result.append("  ");
-            if (telemetry.battery_seconds_remaining !=
-                std::numeric_limits<std::uint32_t>::max()) {
-                append_timer(result, telemetry.battery_seconds_remaining, true, {});
-                result.append(" remaining");
-            } else {
-                result.append("remaining n/a");
-            }
-        }
-        return;
-    }
-    case HudDataSource::watermark: {
-        const auto* label_setting = setting(modules, descriptor.id, "label");
-        const auto* label = label_setting == nullptr
-            ? nullptr : std::get_if<std::string>(&label_setting->value);
-        result.append(label == nullptr || label->empty() ? std::string_view("AQUA")
-                                                         : std::string_view(*label));
-        if (bool_setting(modules, descriptor.id, "show-edition", true)) {
-            result.append("  BEDROCK");
         }
         return;
     }

@@ -43,11 +43,11 @@ inline constexpr std::string_view ui_font_family = "Inter";
 
 // Text smaller than this is hard to read at 1280x720 and 1920x1080. Every
 // ClickGui text request is raised to at least this size (scaled with the UI).
-inline constexpr float ui_min_font_size = 12.5f;
+inline constexpr float ui_min_font_size = 13.0f;
 // Body text used by HUD widgets and menu copy.
-inline constexpr float ui_body_font_size = 14.0f;
+inline constexpr float ui_body_font_size = 14.5f;
 // Slightly larger default so the menu and widgets are readable without zoom.
-inline constexpr float ui_default_scale = 1.1f;
+inline constexpr float ui_default_scale = 1.2f;
 
 // Muted palette for the pure black theme. Every swatch keeps at least 4.5:1
 // contrast against black, and none of them is a bright/neon accent.

@@ -201,11 +201,7 @@ std::optional<ResourceId> module_icon(const modules::ModuleDescriptor& module) n
     if (module.id == "hud.memory") return ResourceId::module_memory;
     if (module.id == "hud.session_timer") return ResourceId::module_timer;
     if (module.id == "hud.keystrokes") return ResourceId::module_keyboard;
-    if (module.id == "hud.cps") return ResourceId::module_mouse;
-    if (module.id == "hud.mouse_buttons") return ResourceId::module_mouse_buttons;
     if (module.id == "hud.clock") return ResourceId::module_clock;
-    if (module.id == "hud.battery") return ResourceId::module_power;
-    if (module.id == "hud.watermark") return ResourceId::module_aqua;
     if (module.id == "hud.stopwatch") return ResourceId::module_stopwatch;
     if (module.id == "hud.countdown") return ResourceId::module_hourglass;
     if (module.id == "hud.now_playing") return ResourceId::module_music;
@@ -290,6 +286,91 @@ std::string_view number_text(Number value, std::array<char, 48>& buffer, int pre
         if (result.ec == std::errc{}) return {buffer.data(), static_cast<std::size_t>(result.ptr - buffer.data())};
     }
     return {};
+}
+
+std::string_view key_code_name(std::uint32_t key_code, std::array<char, 48>& buffer) noexcept {
+    if (key_code == 0) return "Unbound";
+    switch (key_code) {
+    case 0x08: return "Backspace";
+    case 0x09: return "Tab";
+    case 0x0D: return "Enter";
+    case 0x10: return "Shift";
+    case 0x11: return "Ctrl";
+    case 0x12: return "Alt";
+    case 0x13: return "Pause";
+    case 0x14: return "CapsLock";
+    case 0x1B: return "Esc";
+    case 0x20: return "Space";
+    case 0x21: return "PageUp";
+    case 0x22: return "PageDown";
+    case 0x23: return "End";
+    case 0x24: return "Home";
+    case 0x25: return "Left";
+    case 0x26: return "Up";
+    case 0x27: return "Right";
+    case 0x28: return "Down";
+    case 0x2D: return "Insert";
+    case 0x2E: return "Delete";
+    case 0x30: case 0x31: case 0x32: case 0x33: case 0x34:
+    case 0x35: case 0x36: case 0x37: case 0x38: case 0x39:
+    case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46:
+    case 0x47: case 0x48: case 0x49: case 0x4A: case 0x4B: case 0x4C:
+    case 0x4D: case 0x4E: case 0x4F: case 0x50: case 0x51: case 0x52:
+    case 0x53: case 0x54: case 0x55: case 0x56: case 0x57: case 0x58:
+    case 0x59: case 0x5A:
+        buffer[0] = static_cast<char>(key_code);
+        buffer[1] = '\0';
+        return {buffer.data(), 1};
+    case 0x60: case 0x61: case 0x62: case 0x63: case 0x64:
+    case 0x65: case 0x66: case 0x67: case 0x68: case 0x69:
+        buffer[0] = 'N'; buffer[1] = 'u'; buffer[2] = 'm';
+        buffer[3] = static_cast<char>('0' + (key_code - 0x60)); buffer[4] = '\0';
+        return {buffer.data(), 4};
+    case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75:
+    case 0x76: case 0x77: case 0x78: case 0x79: case 0x7A: case 0x7B: {
+        const auto n = key_code - 0x6F;
+        buffer[0] = 'F';
+        if (n >= 10) {
+            buffer[1] = static_cast<char>('0' + n / 10);
+            buffer[2] = static_cast<char>('0' + n % 10);
+            buffer[3] = '\0';
+            return {buffer.data(), 3};
+        }
+        buffer[1] = static_cast<char>('0' + n);
+        buffer[2] = '\0';
+        return {buffer.data(), 2};
+    }
+    case 0x90: return "NumLock";
+    case 0xA0: return "LShift";
+    case 0xA1: return "RShift";
+    case 0xA2: return "LCtrl";
+    case 0xA3: return "RCtrl";
+    case 0xA4: return "LAlt";
+    case 0xA5: return "RAlt";
+    case 0xBA: return ";";
+    case 0xBB: return "=";
+    case 0xBC: return ",";
+    case 0xBD: return "-";
+    case 0xBE: return ".";
+    case 0xBF: return "/";
+    case 0xC0: return "`";
+    case 0xDB: return "[";
+    case 0xDC: return "\\";
+    case 0xDD: return "]";
+    case 0xDE: return "'";
+    default: return number_text(key_code, buffer, 0);
+    }
+}
+
+std::string format_keybind(const modules::KeybindValue& keybind) {
+    if (keybind.key_code == 0) return "Unbound";
+    std::string result;
+    if (keybind.control) result += "Ctrl+";
+    if (keybind.alt) result += "Alt+";
+    if (keybind.shift) result += "Shift+";
+    std::array<char, 48> buffer{};
+    result += key_code_name(keybind.key_code, buffer);
+    return result;
 }
 
 Color from_color_value(const modules::ColorValue& value) noexcept {
@@ -1777,13 +1858,13 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
     canvas.fill_rounded_rect(keybind_button,
                              with_alpha(theme_.elevated, open_progress_ * drawer_progress_), r);
     const bool capturing = captured_module_keybind_id_ == selected_module->id;
-    std::array<char, 48> key_buffer{};
+    const std::string module_key_label = capturing
+        ? std::string("Press a key...")
+        : selected_module->keybind.key_code == 0
+              ? std::string("Keybind: None")
+              : "Keybind: " + format_keybind(selected_module->keybind);
     canvas.text({keybind_button.x + 10.0f * scale, keybind_button.y + 7.5f * scale},
-                capturing ? std::string_view("Press a key...")
-                          : selected_module->keybind.key_code == 0
-                                ? std::string_view("Keybind: None")
-                                : number_text(selected_module->keybind.key_code, key_buffer),
-                10.5f * scale,
+                module_key_label, 10.5f * scale,
                 capturing ? with_alpha(theme_.accent, open_progress_ * drawer_progress_)
                           : with_alpha(ink, drawer_progress_),
                 TextWeight::regular);
@@ -1950,11 +2031,9 @@ void ClickGui::draw_module_settings(Canvas& canvas, const modules::ModuleRegistr
                               layout.settings_list.y + 48.0f * scale,
                               172.0f * scale, 31.0f * scale};
     canvas.fill_rounded_rect(keybind_button, with_alpha(theme_.elevated, open_progress_), 5.0f * scale);
-    std::array<char, 48> key_buffer{};
-    const std::string_view key_label = captured_module_keybind_id_ == module->id
-        ? std::string_view("Press a key...")
-        : module->keybind.key_code == 0 ? std::string_view("Unbound")
-                                        : number_text(module->keybind.key_code, key_buffer);
+    const std::string key_label = captured_module_keybind_id_ == module->id
+        ? std::string("Press a key...")
+        : format_keybind(module->keybind);
     canvas.text({keybind_button.x + 8.0f * scale, keybind_button.y + 9.0f * scale},
                 key_label, 9.0f * scale, ink, TextWeight::regular);
 
@@ -2082,10 +2161,9 @@ void ClickGui::draw_setting(Canvas& canvas, const modules::SettingDescriptor& se
     }
     case modules::SettingKind::keybind: {
         const auto keybind = std::get<modules::KeybindValue>(setting.value);
-        std::array<char, 48> buffer{};
-        const std::string_view label = captured_keybind_id_ == setting.id
-            ? std::string_view("Press a key...")
-            : keybind.key_code == 0 ? std::string_view("Unbound") : number_text(keybind.key_code, buffer);
+        const std::string label = captured_keybind_id_ == setting.id
+            ? std::string("Press a key...")
+            : format_keybind(keybind);
         canvas.fill_rounded_rect(control, with_alpha(theme_.elevated, open_progress_), 5.0f * scale);
         const bool keybind_icon = canvas.draw_icon(
             ResourceId::control_keybind,
@@ -2642,9 +2720,9 @@ void ClickGui::draw_global_settings(Canvas& canvas, const Layout& layout, Color 
                     number_text(ui_scale_, scale_buffer, 2), 11.0f * scale, ink, TextWeight::regular);
         canvas.fill_rounded_rect(controls.keybind_button, with_alpha(theme_.elevated, open_progress_), r);
         std::array<char, 48> key_buffer{};
-        const std::string_view key_label = capturing_gui_keybind_ ? std::string_view("Press a key...")
-            : gui_toggle_key_ == 0xA1 ? std::string_view("Right Shift")
-                                      : number_text(gui_toggle_key_, key_buffer);
+        const std::string key_label = capturing_gui_keybind_
+            ? std::string("Press a key...")
+            : std::string(key_code_name(gui_toggle_key_, key_buffer));
         canvas.text({controls.keybind_button.x + 12.0f * scale, controls.keybind_button.y + 10.0f * scale},
                     key_label, 11.0f * scale, ink, TextWeight::regular);
         canvas.fill_rounded_rect(controls.vsync_button,
@@ -2675,15 +2753,9 @@ void ClickGui::draw_global_settings(Canvas& canvas, const Layout& layout, Color 
         canvas.fill_rounded_rect(controls.emote_keybind_button,
             with_alpha(theme_.elevated, open_progress_), r);
         std::array<char, 48> emote_key_buffer{};
-        std::string_view emote_key_label;
-        if (capturing_emote_keybind_) {
-            emote_key_label = "Press a key...";
-        } else if (emote_wheel_key_ >= 'A' && emote_wheel_key_ <= 'Z') {
-            emote_key_buffer[0] = static_cast<char>(emote_wheel_key_);
-            emote_key_label = std::string_view(emote_key_buffer.data(), 1);
-        } else {
-            emote_key_label = number_text(emote_wheel_key_, emote_key_buffer);
-        }
+        const std::string emote_key_label = capturing_emote_keybind_
+            ? std::string("Press a key...")
+            : std::string(key_code_name(emote_wheel_key_, emote_key_buffer));
         canvas.text({controls.emote_keybind_button.x + 8.0f * scale,
                      controls.emote_keybind_button.y + 10.0f * scale},
                     emote_key_label, 10.0f * scale, ink, TextWeight::regular);
