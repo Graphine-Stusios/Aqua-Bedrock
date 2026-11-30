@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -31,13 +32,24 @@ public:
         aqua::ui::ImageFit fit;
         float opacity;
     };
+    struct LineRequest {
+        aqua::ui::Point from;
+        aqua::ui::Point to;
+        aqua::ui::Color color;
+    };
 
-    void fill_rounded_rect(aqua::ui::Rect rect, aqua::ui::Color, float) override {
+    void fill_rounded_rect(aqua::ui::Rect rect, aqua::ui::Color color, float) override {
         fills.push_back(rect);
+        fill_colors.push_back(color);
     }
 
-    void stroke_rounded_rect(aqua::ui::Rect, aqua::ui::Color, float, float) override {}
-    void line(aqua::ui::Point, aqua::ui::Point, aqua::ui::Color, float) override {}
+    void stroke_rounded_rect(aqua::ui::Rect rect, aqua::ui::Color color, float, float) override {
+        stroke_rects.push_back(rect);
+        stroke_colors.push_back(color);
+    }
+    void line(aqua::ui::Point from, aqua::ui::Point to, aqua::ui::Color color, float) override {
+        lines.push_back({from, to, color});
+    }
 
     void draw_text(aqua::ui::Point origin, std::string_view value,
                    const aqua::ui::TextStyle& style) override {
@@ -87,6 +99,10 @@ public:
     void pop_clip() override {}
 
     std::vector<aqua::ui::Rect> fills;
+    std::vector<aqua::ui::Color> fill_colors;
+    std::vector<aqua::ui::Rect> stroke_rects;
+    std::vector<aqua::ui::Color> stroke_colors;
+    std::vector<LineRequest> lines;
     std::vector<std::string> labels;
     std::vector<aqua::ui::Point> label_origins;
     std::vector<std::string> font_families;
@@ -95,6 +111,62 @@ public:
     std::vector<aqua::ui::ResourceId> icons;
     std::vector<aqua::ui::Rect> clips;
 };
+
+std::optional<aqua::ui::Color> fill_color_at(const RecordingCanvas& canvas,
+                                              float width, float height, float y) {
+    for (std::size_t i = 0; i < canvas.fills.size(); ++i) {
+        const auto& rect = canvas.fills[i];
+        if (std::abs(rect.width - width) < 0.01f &&
+            std::abs(rect.height - height) < 0.01f &&
+            std::abs(rect.y - y) < 0.01f) {
+            return canvas.fill_colors[i];
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<aqua::ui::Rect> fill_rect_at(const RecordingCanvas& canvas,
+                                           float width, float height, float y) {
+    for (const auto& rect : canvas.fills) {
+        if (std::abs(rect.width - width) < 0.01f &&
+            std::abs(rect.height - height) < 0.01f &&
+            std::abs(rect.y - y) < 0.01f) {
+            return rect;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<aqua::ui::Rect> drawer_rect_at(const RecordingCanvas& canvas) {
+    for (const auto& rect : canvas.fills) {
+        if (std::abs(rect.y - 344.0f) < 0.01f &&
+            std::abs(rect.height - 512.0f) < 0.01f &&
+            rect.width > 0.0f && rect.width <= 340.0f) {
+            return rect;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<aqua::ui::Color> stroke_color_at(const RecordingCanvas& canvas,
+                                                float x, float y, float width, float height) {
+    for (std::size_t i = 0; i < canvas.stroke_rects.size(); ++i) {
+        const auto& rect = canvas.stroke_rects[i];
+        if (std::abs(rect.x - x) < 0.01f && std::abs(rect.y - y) < 0.01f &&
+            std::abs(rect.width - width) < 0.01f &&
+            std::abs(rect.height - height) < 0.01f) {
+            return canvas.stroke_colors[i];
+        }
+    }
+    return std::nullopt;
+}
+
+float color_distance(aqua::ui::Color left, aqua::ui::Color right) {
+    const float red = static_cast<float>(left.red) - right.red;
+    const float green = static_cast<float>(left.green) - right.green;
+    const float blue = static_cast<float>(left.blue) - right.blue;
+    return std::sqrt(red * red + green * green + blue * blue);
+}
 
 class TestResourceBackend final : public aqua::ui::ResourceBackend {
 public:
@@ -434,6 +506,7 @@ void test_clickgui_interactions() {
     gui.handle_event(pointer_event(input::EventType::pointer_down, 1025.0f, 372.0f), registry, viewport);
     require(gui.screen() == ui::Screen::modules && gui.selected_module_id() == "alpha",
             "settings action should select the module in the right-hand settings pane");
+    for (int frame = 0; frame < 6; ++frame) gui.render(canvas, registry, viewport, 0.1f);
 
     gui.handle_event(pointer_event(input::EventType::pointer_down, 1350.0f, 455.0f), registry, viewport);
     const auto* toggle = registry.find_setting("alpha", "enabled_option");
@@ -535,6 +608,151 @@ void test_clickgui_interactions() {
 
     gui.close();
     require(!gui.target_visible(), "close should disable the GUI input target");
+}
+
+void test_clickgui_animations() {
+    using namespace aqua;
+    modules::ModuleRegistry registry;
+    require(registry.register_module(make_module("alpha", "Alpha module", "Visual")) ==
+                modules::RegistryError::none,
+            "animation test module should register");
+
+    ui::ClickGui gui;
+    gui.open();
+    const ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
+    RecordingCanvas canvas;
+    gui.render(canvas, registry, viewport, 0.1f);
+    gui.handle_event(pointer_event(input::EventType::pointer_move, 700.0f, 390.0f),
+                     registry, viewport);
+    canvas.fills.clear();
+    canvas.fill_colors.clear();
+    canvas.stroke_rects.clear();
+    canvas.stroke_colors.clear();
+    gui.render(canvas, registry, viewport, 0.01f);
+    const auto early_hover = stroke_color_at(canvas, 622.0f, 344.0f, 426.0f, 76.0f);
+    require(early_hover.has_value(),
+            "hovering a module card should draw its animated accent border");
+
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 978.0f, 368.0f),
+                     registry, viewport);
+    require(registry.find_module("alpha")->enabled,
+            "animation test should enable the module through its card toggle");
+    canvas.fills.clear();
+    canvas.fill_colors.clear();
+    canvas.stroke_rects.clear();
+    canvas.stroke_colors.clear();
+    gui.render(canvas, registry, viewport, 0.01f);
+    const auto early_toggle = fill_color_at(canvas, 48.0f, 24.0f, 356.0f);
+    require(early_toggle.has_value(),
+            "module card toggle should render an animated color transition");
+
+    canvas.fills.clear();
+    canvas.fill_colors.clear();
+    canvas.stroke_rects.clear();
+    canvas.stroke_colors.clear();
+    gui.render(canvas, registry, viewport, 0.1f);
+    const auto late_toggle = fill_color_at(canvas, 48.0f, 24.0f, 356.0f);
+    const auto late_hover = stroke_color_at(canvas, 622.0f, 344.0f, 426.0f, 76.0f);
+    require(late_toggle.has_value() && late_hover.has_value() &&
+            color_distance(*late_toggle, gui.theme().accent) <
+                color_distance(*early_toggle, gui.theme().accent) &&
+            color_distance(*late_hover, gui.theme().accent) <
+                color_distance(*early_hover, gui.theme().accent),
+            "toggle and card-hover states should advance over elapsed time");
+
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 1025.0f, 368.0f),
+                     registry, viewport);
+    canvas.fills.clear();
+    canvas.fill_colors.clear();
+    gui.render(canvas, registry, viewport, 0.02f);
+    const auto opening_drawer = drawer_rect_at(canvas);
+    require(opening_drawer.has_value() && opening_drawer->width < 340.0f,
+            "the settings drawer should begin at an intermediate width");
+
+    canvas.fills.clear();
+    canvas.fill_colors.clear();
+    gui.render(canvas, registry, viewport, 0.1f);
+    const auto open_drawer = drawer_rect_at(canvas);
+    require(open_drawer.has_value() && open_drawer->width > opening_drawer->width,
+            "the settings drawer should slide toward its full width");
+
+    const auto gear = fill_rect_at(canvas, 24.0f, 28.0f, 354.0f);
+    require(gear.has_value(), "the selected card should keep its settings control visible");
+    gui.handle_event(pointer_event(input::EventType::pointer_down,
+                                   gear->x + gear->width * 0.5f,
+                                   gear->y + gear->height * 0.5f),
+                     registry, viewport);
+    canvas.fills.clear();
+    canvas.fill_colors.clear();
+    gui.render(canvas, registry, viewport, 0.02f);
+    const auto closing_drawer = drawer_rect_at(canvas);
+    require(closing_drawer.has_value() && closing_drawer->width < open_drawer->width,
+            "the settings drawer should animate closed after its gear is toggled");
+
+    modules::ModuleRegistry reduced_registry;
+    require(reduced_registry.register_module(make_module("alpha", "Alpha module", "Visual")) ==
+                modules::RegistryError::none,
+            "reduced-motion test module should register");
+    ui::ClickGui reduced_motion_gui;
+    reduced_motion_gui.set_animations_enabled(false);
+    require(!reduced_motion_gui.animations_active(),
+            "the interface animation switch should disable UI animation");
+    reduced_motion_gui.set_animations_enabled(true);
+    reduced_motion_gui.set_system_reduced_motion(true);
+    require(!reduced_motion_gui.animations_active(),
+            "the system reduced-motion preference should disable UI animation");
+    reduced_motion_gui.open();
+    reduced_motion_gui.handle_event(pointer_event(input::EventType::pointer_move, 700.0f, 390.0f),
+                                     reduced_registry, viewport);
+    RecordingCanvas reduced_canvas;
+    reduced_motion_gui.render(reduced_canvas, reduced_registry, viewport, 0.01f);
+    const auto reduced_hover = stroke_color_at(reduced_canvas, 622.0f, 344.0f, 426.0f, 76.0f);
+    require(reduced_hover.has_value() &&
+            reduced_hover->red == reduced_motion_gui.theme().accent.red &&
+            reduced_hover->green == reduced_motion_gui.theme().accent.green &&
+            reduced_hover->blue == reduced_motion_gui.theme().accent.blue,
+            "reduced motion should apply the card-hover state immediately");
+
+    reduced_motion_gui.handle_event(pointer_event(input::EventType::pointer_down, 978.0f, 368.0f),
+                                    reduced_registry, viewport);
+    reduced_canvas.fills.clear();
+    reduced_canvas.fill_colors.clear();
+    reduced_canvas.stroke_rects.clear();
+    reduced_canvas.stroke_colors.clear();
+    reduced_motion_gui.render(reduced_canvas, reduced_registry, viewport, 0.01f);
+    const auto immediate_toggle = fill_color_at(reduced_canvas, 48.0f, 24.0f, 356.0f);
+    require(immediate_toggle.has_value() &&
+            immediate_toggle->red == reduced_motion_gui.theme().accent.red &&
+            immediate_toggle->green == reduced_motion_gui.theme().accent.green &&
+            immediate_toggle->blue == reduced_motion_gui.theme().accent.blue,
+            "reduced motion should apply a module toggle immediately");
+
+    reduced_motion_gui.handle_event(pointer_event(input::EventType::pointer_down, 1025.0f, 368.0f),
+                                    reduced_registry, viewport);
+    reduced_canvas.fills.clear();
+    reduced_canvas.fill_colors.clear();
+    reduced_motion_gui.render(reduced_canvas, reduced_registry, viewport, 0.01f);
+    const auto immediate_drawer = drawer_rect_at(reduced_canvas);
+    require(immediate_drawer.has_value() &&
+            std::abs(immediate_drawer->width - 340.0f) < 0.01f,
+            "reduced motion should open the settings drawer without sliding");
+
+    reduced_motion_gui.handle_event(pointer_event(input::EventType::pointer_down, 820.0f, 236.0f),
+                                    reduced_registry, viewport);
+    reduced_canvas.lines.clear();
+    reduced_motion_gui.render(reduced_canvas, reduced_registry, viewport, 0.01f);
+    require(std::any_of(reduced_canvas.lines.begin(), reduced_canvas.lines.end(),
+                [](const RecordingCanvas::LineRequest& line) {
+                    return std::abs(line.from.x - 776.0f) < 0.01f &&
+                           std::abs(line.to.x - 860.0f) < 0.01f &&
+                           std::abs(line.from.y - 254.0f) < 0.01f &&
+                           std::abs(line.to.y - 254.0f) < 0.01f;
+                }),
+            "reduced motion should place the active tab underline immediately");
+    reduced_motion_gui.close();
+    reduced_motion_gui.render(reduced_canvas, reduced_registry, viewport, 0.01f);
+    require(!reduced_motion_gui.render_active(),
+            "reduced motion should close the panel without a fade");
 }
 
 void test_context_menu_and_appearance_settings() {
@@ -734,7 +952,7 @@ void test_module_settings_scroll() {
     require(gui.screen() == ui::Screen::modules && gui.selected_module_id() == "many",
             "test module should be selected in the settings pane");
     canvas.labels.clear();
-    gui.render(canvas, registry, viewport, 0.016f);
+    for (int frame = 0; frame < 6; ++frame) gui.render(canvas, registry, viewport, 0.1f);
     bool last_setting_visible = false;
     for (const auto& label : canvas.labels)
         last_setting_visible = last_setting_visible || label == "Option 11";
@@ -1038,6 +1256,7 @@ int main() {
         test_new_module_icons_render();
         test_profiles_tab();
         test_clickgui_interactions();
+        test_clickgui_animations();
         test_context_menu_and_appearance_settings();
         test_hud_studio_geometry_and_reset();
         test_dynamic_hud_measurement_bounds();

@@ -91,6 +91,9 @@ Modules uses an icon sidebar, a two-column module-card grid, and a right-side
 settings drawer opened from a card. Active navigation and categories use the
 accent underline; the default UI uses black surfaces, one shared corner radius,
 and one accent color.
+Panel open/close, module toggles, tab underline, drawer, and card hover transitions
+are time-based. The interface animation switch and Windows reduced-motion
+preference disable these transitions.
 Search matches registered module IDs, names, and descriptions; category filters
 are derived only from registered module descriptors. Release builds currently
 show ten modules: FPS, CPU Usage, Memory Usage, Session Timer, Keystrokes, CPS,

@@ -444,12 +444,11 @@ ClickGui::Layout ClickGui::make_layout(Viewport viewport) const noexcept {
     const float list_x = panel.x + 24.0f * scale + cat_w + gap;
     const float list_right = panel.x + panel.width - 24.0f * scale;
     const float available_list_width = std::max(0.0f, list_right - list_x);
-    const bool drawer_open = !selected_module_id_.empty() &&
-        (screen_ == Screen::modules || screen_ == Screen::module_settings);
-    const float drawer_width = std::min(340.0f * scale, available_list_width * 0.48f);
-    const float list_width = drawer_open
-        ? std::max(0.0f, available_list_width - drawer_width - gap)
-        : available_list_width;
+    const float drawer_progress = std::clamp(drawer_progress_, 0.0f, 1.0f);
+    const float drawer_width = std::min(340.0f * scale, available_list_width * 0.48f) *
+        drawer_progress;
+    const float drawer_gap = gap * drawer_progress;
+    const float list_width = std::max(0.0f, available_list_width - drawer_width - drawer_gap);
     return {
         scale,
         viewport.width,
@@ -465,8 +464,8 @@ ClickGui::Layout ClickGui::make_layout(Viewport viewport) const noexcept {
          std::max(0.0f, panel.width - 660.0f * scale), 34.0f * scale},
         {panel.x + 24.0f * scale, columns_top, cat_w, columns_height},
         {list_x, columns_top, list_width, columns_height},
-        drawer_open
-            ? Rect{list_x + list_width + gap, columns_top, drawer_width, columns_height}
+        !drawer_module_id_.empty()
+            ? Rect{list_x + list_width + drawer_gap, columns_top, drawer_width, columns_height}
             : Rect{},
         {panel.x + 24.0f * scale, body_top, panel.width - 48.0f * scale, body_height},
         {panel.x + 24.0f * scale, body_top + 72.0f * scale, 164.0f * scale, 38.0f * scale},
@@ -1415,7 +1414,7 @@ void ClickGui::render(Canvas& canvas, const modules::ModuleRegistry& registry, V
         viewport.width <= 0.0f || viewport.height <= 0.0f) return;
     const float dt = std::isfinite(delta_seconds) ? std::clamp(delta_seconds, 0.0f, 0.1f) : 0.0f;
     const float target = target_visible_ ? 1.0f : 0.0f;
-    const bool motion_enabled = animations_enabled_ && !system_reduced_motion_;
+    const bool motion_enabled = animations_active();
     if (motion_enabled) {
         const float blend = 1.0f - std::exp(-18.0f * dt);
         open_progress_ += (target - open_progress_) * blend;
@@ -1425,6 +1424,21 @@ void ClickGui::render(Canvas& canvas, const modules::ModuleRegistry& registry, V
     if (!target_visible_ && open_progress_ < 0.002f) {
         open_progress_ = 0.0f;
         return;
+    }
+
+    const bool drawer_target_open = !selected_module_id_.empty() &&
+        (screen_ == Screen::modules || screen_ == Screen::module_settings);
+    if (!selected_module_id_.empty()) drawer_module_id_ = selected_module_id_;
+    const float drawer_target = drawer_target_open ? 1.0f : 0.0f;
+    if (motion_enabled) {
+        const float blend = 1.0f - std::exp(-20.0f * dt);
+        drawer_progress_ += (drawer_target - drawer_progress_) * blend;
+    } else {
+        drawer_progress_ = drawer_target;
+    }
+    if (!drawer_target_open && drawer_progress_ < 0.002f) {
+        drawer_progress_ = 0.0f;
+        drawer_module_id_.clear();
     }
 
     const auto layout = make_layout(viewport);
@@ -1440,23 +1454,27 @@ void ClickGui::render(Canvas& canvas, const modules::ModuleRegistry& registry, V
             }
         }
     }
-    if (target_hovered_module_id_ != target_hovered_module)
-        target_hovered_module_id_.assign(target_hovered_module);
-    if (!motion_enabled) {
-        hovered_module_id_ = target_hovered_module_id_;
-        module_hover_progress_ = target_hovered_module_id_.empty() ? 0.0f : 1.0f;
-    } else {
-        if (hovered_module_id_ != target_hovered_module_id_ && module_hover_progress_ < 0.01f)
-            hovered_module_id_ = target_hovered_module_id_;
-        const float hover_target = hovered_module_id_.empty() ||
-                                   hovered_module_id_ != target_hovered_module_id_ ? 0.0f : 1.0f;
-        const float hover_blend = 1.0f - std::exp(-24.0f * dt);
-        module_hover_progress_ += (hover_target - module_hover_progress_) * hover_blend;
-        if (module_hover_progress_ < 0.01f && hover_target == 0.0f) {
-            module_hover_progress_ = 0.0f;
-            hovered_module_id_ = target_hovered_module_id_;
-        } else if (1.0f - module_hover_progress_ < 0.01f && hover_target == 1.0f) {
-            module_hover_progress_ = 1.0f;
+    const float toggle_blend = 1.0f - std::exp(-20.0f * dt);
+    const float hover_blend = 1.0f - std::exp(-24.0f * dt);
+    for (const auto& module : registry.modules()) {
+        auto& animation = module_animations_[module.id];
+        const float toggle_target = module.enabled ? 1.0f : 0.0f;
+        if (!animation.toggle_initialized) {
+            animation.toggle_progress = toggle_target;
+            animation.toggle_initialized = true;
+        } else if (motion_enabled) {
+            animation.toggle_progress +=
+                (toggle_target - animation.toggle_progress) * toggle_blend;
+        } else {
+            animation.toggle_progress = toggle_target;
+        }
+
+        const float hover_target = module.id == target_hovered_module ? 1.0f : 0.0f;
+        if (motion_enabled) {
+            animation.hover_progress +=
+                (hover_target - animation.hover_progress) * hover_blend;
+        } else {
+            animation.hover_progress = hover_target;
         }
     }
     const float translate_y = (1.0f - open_progress_) * 8.0f * layout.scale;
@@ -1603,13 +1621,16 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
             card.y > layout.module_list.y + layout.module_list.height)
             continue;
         const bool selected = module.id == selected_module_id_;
-        const bool hovered = module.id == hovered_module_id_;
-        const float hover_progress = hovered ? module_hover_progress_ : 0.0f;
+        const auto animation = module_animations_.find(module.id);
+        const float hover_progress = animation == module_animations_.end()
+            ? 0.0f : animation->second.hover_progress;
+        const float toggle_progress = animation == module_animations_.end()
+            ? (module.enabled ? 1.0f : 0.0f) : animation->second.toggle_progress;
         draw_glass_surface(canvas, card,
-            {selected ? theme_.elevated : interpolate(theme_.surface, theme_.elevated, hover_progress),
-             selected ? theme_.accent : theme_.separator,
+            {theme_.surface,
+             selected ? theme_.accent : interpolate(theme_.separator, theme_.accent, hover_progress),
              r, theme_.border_thickness * scale,
-             open_progress_, theme_.border_enabled || selected});
+             open_progress_, theme_.border_enabled || selected || hover_progress > 0.01f});
 
         const auto icon = module_icon(module);
         const float text_left = icon ? (card.x + 40.0f * scale) : (card.x + 12.0f * scale);
@@ -1635,7 +1656,8 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
 
         if (module.availability == modules::ModuleAvailability::available) {
             canvas.fill_rounded_rect(toggle_button,
-                with_alpha(module.enabled ? theme_.accent : theme_.disabled, open_progress_), r);
+                with_alpha(interpolate(theme_.disabled, theme_.accent, toggle_progress),
+                           open_progress_), r);
             canvas.text({toggle_button.x + (module.enabled ? 14.0f : 11.0f) * scale,
                          toggle_button.y + 6.0f * scale},
                         module.enabled ? "ON" : "OFF",
@@ -1666,23 +1688,26 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
     draw_glass_surface(canvas, pane,
         {theme_.surface, theme_.separator, r, theme_.border_thickness * scale,
          open_progress_, theme_.border_enabled});
-    const auto* selected_module = registry.find_module(selected_module_id_);
+    canvas.push_clip(pane);
+    const auto* selected_module = registry.find_module(drawer_module_id_);
     if (selected_module == nullptr) {
         canvas.text({pane.x + 16.0f * scale, pane.y + 20.0f * scale},
                     "Select a module to configure.", 12.5f * scale,
-                    with_alpha(theme_.muted, open_progress_), TextWeight::regular);
+                    with_alpha(theme_.muted, open_progress_ * drawer_progress_), TextWeight::regular);
+        canvas.pop_clip();
         return;
     }
 
     canvas.draw_text({pane.x + 14.0f * scale, pane.y + 14.0f * scale}, selected_module->name,
-                     {15.0f * scale, ink, TextWeight::semibold, ui_font_family,
+                     {15.0f * scale, with_alpha(ink, drawer_progress_), TextWeight::semibold, ui_font_family,
                       std::max(40.0f, pane.width - 176.0f * scale), 22.0f * scale, false});
     canvas.draw_text({pane.x + 14.0f * scale, pane.y + 38.0f * scale}, selected_module->description,
-                     {11.5f * scale, with_alpha(theme_.muted, open_progress_), TextWeight::regular,
+                     {11.5f * scale, with_alpha(theme_.muted, open_progress_ * drawer_progress_), TextWeight::regular,
                       ui_font_family, std::max(40.0f, pane.width - 28.0f * scale), 32.0f * scale, true});
     const Rect keybind_button{pane.x + pane.width - 148.0f * scale, pane.y + 12.0f * scale,
                               136.0f * scale, 28.0f * scale};
-    canvas.fill_rounded_rect(keybind_button, with_alpha(theme_.elevated, open_progress_), r);
+    canvas.fill_rounded_rect(keybind_button,
+                             with_alpha(theme_.elevated, open_progress_ * drawer_progress_), r);
     const bool capturing = captured_module_keybind_id_ == selected_module->id;
     std::array<char, 48> key_buffer{};
     canvas.text({keybind_button.x + 10.0f * scale, keybind_button.y + 7.5f * scale},
@@ -1690,19 +1715,22 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
                           : selected_module->keybind.key_code == 0
                                 ? std::string_view("Keybind: None")
                                 : number_text(selected_module->keybind.key_code, key_buffer),
-                10.5f * scale, capturing ? with_alpha(theme_.accent, open_progress_) : ink,
+                10.5f * scale,
+                capturing ? with_alpha(theme_.accent, open_progress_ * drawer_progress_)
+                          : with_alpha(ink, drawer_progress_),
                 TextWeight::regular);
     canvas.line({pane.x + 12.0f * scale, pane.y + 74.0f * scale},
                 {pane.x + pane.width - 12.0f * scale, pane.y + 74.0f * scale},
                 with_alpha(theme_.separator, open_progress_), 1.0f * scale);
 
     const Rect content{pane.x + 12.0f * scale, pane.y + 84.0f * scale,
-                       pane.width - 24.0f * scale,
+                       std::max(0.0f, pane.width - 24.0f * scale),
                        std::max(0.0f, pane.height - 96.0f * scale)};
     if (selected_module->settings.empty()) {
         canvas.text({content.x + 4.0f * scale, content.y + 8.0f * scale},
                     "No configurable settings for this module.", 12.0f * scale,
                     with_alpha(theme_.muted, open_progress_), TextWeight::regular);
+        canvas.pop_clip();
         return;
     }
 
@@ -1812,6 +1840,7 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
         if (open_color_picker_id_ == setting.id && setting.kind == modules::SettingKind::color)
             y += 25.0f * scale;
     }
+    canvas.pop_clip();
     canvas.pop_clip();
 }
 

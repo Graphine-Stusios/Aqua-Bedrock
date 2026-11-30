@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace aqua::ui {
 
@@ -215,6 +216,11 @@ private:
         float progress{};
         bool active{};
     };
+    struct ModuleAnimation {
+        float toggle_progress{};
+        float hover_progress{};
+        bool toggle_initialized{};
+    };
     enum class GlobalSlider {
         none,
         background_opacity,
@@ -251,6 +257,7 @@ private:
     std::string search_query_;
     std::string category_filter_;
     std::string selected_module_id_;
+    std::string drawer_module_id_;
     std::string active_setting_id_;
     std::string edit_buffer_;
     std::string expanded_dropdown_id_;
@@ -258,13 +265,10 @@ private:
     std::string captured_keybind_id_;
     std::string captured_module_keybind_id_;
     std::string context_module_id_;
-    std::string hovered_module_id_;
-    std::string target_hovered_module_id_;
     float scroll_offset_{};
     float module_settings_scroll_{};
     float hud_list_scroll_{};
     float open_progress_{};
-    float module_hover_progress_{};
     float pointer_x_{};
     float pointer_y_{};
     float context_menu_x_{};
@@ -296,14 +300,9 @@ private:
     modules::RegistryError last_error_{modules::RegistryError::none};
     float tab_indicator_x_{};
     float tab_indicator_width_{};
-    float tab_indicator_vel_x_{};
-    float tab_indicator_vel_w_{};
     bool tab_indicator_initialized_{};
-    float open_velocity_{};
     float drawer_progress_{};
-    float drawer_velocity_{};
-    std::array<float, 32> toggle_progress_{};
-    std::array<float, 32> card_hover_progress_{};
+    std::unordered_map<std::string, ModuleAnimation> module_animations_;
     std::array<ToastSlot, 4> toasts_{};
     std::string player_name_;
     std::vector<std::string> available_profiles_;
