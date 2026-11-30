@@ -227,6 +227,24 @@ void test_resource_catalog_and_fallbacks() {
     require(catalog.status(ResourceId::nav_modules) == ResourceStatus::loaded &&
             backend.roots.size() == resources.size() && backend.roots.front() == "ui-resources",
             "catalog should register each relative resource against the supplied root");
+    const std::array<std::pair<ResourceId, std::string_view>, 8> module_icons{{
+        {ResourceId::module_stopwatch, "icons/module-stopwatch.svg"},
+        {ResourceId::module_hourglass, "icons/module-hourglass.svg"},
+        {ResourceId::module_music, "icons/module-music.svg"},
+        {ResourceId::module_notes, "icons/module-notes.svg"},
+        {ResourceId::module_tag, "icons/module-tag.svg"},
+        {ResourceId::module_history, "icons/module-history.svg"},
+        {ResourceId::module_crosshair, "icons/module-crosshair.svg"},
+        {ResourceId::module_camera, "icons/module-camera.svg"}
+    }};
+    for (const auto& [id, path] : module_icons) {
+        const auto descriptor = std::find_if(resources.begin(), resources.end(),
+            [id](const ResourceDescriptor& item) { return item.id == id; });
+        require(descriptor != resources.end() && descriptor->relative_path == path &&
+                descriptor->kind == ResourceKind::svg_icon &&
+                catalog.status(id) == ResourceStatus::loaded,
+                "new module SVGs should be registered and loaded by the resource catalog");
+    }
     catalog.unload_all(backend);
     require(backend.unloaded == report.loaded &&
             catalog.status(ResourceId::nav_modules) == ResourceStatus::not_loaded,
@@ -274,6 +292,36 @@ void test_resource_catalog_and_fallbacks() {
             std::all_of(canvas.font_families.begin(), canvas.font_families.end(),
                         [](const auto& family) { return family == "Inter"; }),
             "UI text should request the Inter font family");
+}
+
+void test_new_module_icons_render() {
+    using namespace aqua;
+    modules::ModuleRegistry registry;
+    const std::array<std::pair<std::string_view, ui::ResourceId>, 8> module_icons{{
+        {"hud.stopwatch", ui::ResourceId::module_stopwatch},
+        {"hud.countdown", ui::ResourceId::module_hourglass},
+        {"hud.now_playing", ui::ResourceId::module_music},
+        {"hud.notes", ui::ResourceId::module_notes},
+        {"hud.custom_label", ui::ResourceId::module_tag},
+        {"hud.key_history", ui::ResourceId::module_history},
+        {"hud.crosshair", ui::ResourceId::module_crosshair},
+        {"hud.screenshot", ui::ResourceId::module_camera}
+    }};
+    for (const auto& module : module_icons) {
+        require(registry.register_module(
+                    make_module(std::string(module.first), std::string(module.first), "Utility")) ==
+                    modules::RegistryError::none,
+                "new icon test module should register");
+    }
+
+    ui::ClickGui gui;
+    gui.open();
+    RecordingCanvas canvas;
+    gui.render(canvas, registry, {1920.0f, 1080.0f, 1.0f}, 0.1f);
+    for (const auto& module : module_icons) {
+        require(std::find(canvas.icons.begin(), canvas.icons.end(), module.second) != canvas.icons.end(),
+                "each new module icon should be requested while drawing its menu card");
+    }
 }
 
 void test_clickgui_interactions() {
@@ -929,6 +977,7 @@ int main() {
 
         test_input_state_transitions();
         test_resource_catalog_and_fallbacks();
+        test_new_module_icons_render();
         test_clickgui_interactions();
         test_context_menu_and_appearance_settings();
         test_hud_studio_geometry_and_reset();

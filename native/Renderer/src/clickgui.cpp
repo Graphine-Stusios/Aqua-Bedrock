@@ -199,6 +199,14 @@ std::optional<ResourceId> module_icon(const modules::ModuleDescriptor& module) n
     if (module.id == "hud.clock") return ResourceId::module_clock;
     if (module.id == "hud.battery") return ResourceId::module_power;
     if (module.id == "hud.watermark") return ResourceId::module_aqua;
+    if (module.id == "hud.stopwatch") return ResourceId::module_stopwatch;
+    if (module.id == "hud.countdown") return ResourceId::module_hourglass;
+    if (module.id == "hud.now_playing") return ResourceId::module_music;
+    if (module.id == "hud.notes") return ResourceId::module_notes;
+    if (module.id == "hud.custom_label") return ResourceId::module_tag;
+    if (module.id == "hud.key_history") return ResourceId::module_history;
+    if (module.id == "hud.crosshair") return ResourceId::module_crosshair;
+    if (module.id == "hud.screenshot") return ResourceId::module_camera;
     return std::nullopt;
 }
 

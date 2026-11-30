@@ -874,17 +874,30 @@ bool Win32Renderer::draw_image_file(const std::filesystem::path& path, Rect dest
     return true;
 }
 
-bool Win32Renderer::draw_icon(ResourceId id, Rect destination, Color) {
+bool Win32Renderer::draw_icon(ResourceId id, Rect destination, Color tint) {
     if (!ready() || !valid_rect(destination)) return false;
     const auto found = impl_->svg_documents.find(id);
     if (found == impl_->svg_documents.end()) return false;
-    found->second->SetViewportSize(D2D1::SizeF(destination.width, destination.height));
+    const float opacity = static_cast<float>(tint.alpha) / 255.0f;
+    if (opacity <= 0.0f) return true;
+
+    ComPtr<ID2D1SvgElement> root;
+    found->second->GetRoot(&root);
+    if (!root) return false;
+    ComPtr<ID2D1SvgPaint> stroke;
+    if (FAILED(root->GetAttributeValue(L"stroke", &stroke)) || !stroke ||
+        FAILED(stroke->SetColor(to_d2d({tint.red, tint.green, tint.blue, 255}))) ||
+        FAILED(root->SetAttributeValue(L"opacity", opacity)) ||
+        FAILED(found->second->SetViewportSize(D2D1::SizeF(destination.width, destination.height)))) {
+        return false;
+    }
+
     D2D1_MATRIX_3X2_F previous{};
     impl_->d2d_context->GetTransform(&previous);
     impl_->d2d_context->SetTransform(D2D1::Matrix3x2F::Translation(destination.x, destination.y));
     impl_->d2d_context->DrawSvgDocument(found->second.Get());
     impl_->d2d_context->SetTransform(previous);
-    return true;
+    return SUCCEEDED(root->SetAttributeValue(L"opacity", 1.0f));
 }
 
 void Win32Renderer::draw_frost_backdrop(Rect rect, float radius, float opacity) {
