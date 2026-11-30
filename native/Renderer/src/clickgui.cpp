@@ -145,7 +145,6 @@ struct SettingsLayout {
     Rect favorites_first_button;
     Rect emote_keybind_button;
     Rect emote_mode_button;
-    Rect rickroll_toggle;
 };
 
 SettingsLayout make_settings_layout(Rect area, float scale) noexcept {
@@ -193,9 +192,6 @@ SettingsLayout make_settings_layout(Rect area, float scale) noexcept {
     result.emote_mode_button = {right - 84.0f * scale,
                                 row_y + row_stride * 4.0f + 4.0f * scale,
                                 84.0f * scale, 34.0f * scale};
-    result.rickroll_toggle = {right - 160.0f * scale,
-                              row_y + row_stride * 5.0f + 4.0f * scale,
-                              160.0f * scale, 34.0f * scale};
     return result;
 }
 
@@ -1250,10 +1246,6 @@ void ClickGui::handle_pointer_down(const input::Event& event, modules::ModuleReg
             capturing_emote_keybind_ = true;
         } else if (contains(controls.emote_mode_button, event.x, event.y)) {
             set_emote_wheel_hold_to_open(!emote_wheel_hold_to_open_);
-        } else if (contains(controls.rickroll_toggle, event.x, event.y)) {
-            rickroll_enabled_ = !rickroll_enabled_;
-            rickroll_open_failed_ = false;
-            if (rickroll_enabled_) rickroll_open_requested_ = true;
         }
         return;
     }
@@ -2562,7 +2554,7 @@ void ClickGui::draw_global_settings(Canvas& canvas, const Layout& layout, Color 
     canvas.text({layout.settings_list.x, layout.settings_list.y + 42.0f * scale},
                 settings_page_ == SettingsPage::appearance
                     ? "High-contrast pure black theme; each HUD widget keeps its own settings."
-                    : "Motion, UI scale, keybinds, frame pacing, and Fun.",
+                    : "Motion, UI scale, keybinds, frame pacing, and module order.",
                 12.0f * scale, with_alpha(theme_.muted, open_progress_), TextWeight::regular);
 
     const float row_y = layout.settings_list.y + 72.0f * scale;
@@ -2626,9 +2618,9 @@ void ClickGui::draw_global_settings(Canvas& canvas, const Layout& layout, Color 
         draw_slider(controls.border_thickness_track, theme_.border_thickness, 0.5f, 2.5f);
         draw_slider_value(controls.border_thickness_track, theme_.border_thickness, 1, "px");
     } else {
-        constexpr std::array<std::string_view, 6> labels{
+        constexpr std::array<std::string_view, 5> labels{
             "Motion", "UI scale", "Menu keybind", "Frame pacing",
-            "Module order / emote wheel", "Fun: Rick Roll"
+            "Module order / emote wheel"
         };
         for (std::size_t i = 0; i < labels.size(); ++i) draw_row(i, labels[i]);
         canvas.fill_rounded_rect(controls.animation_toggle,
@@ -2701,22 +2693,10 @@ void ClickGui::draw_global_settings(Canvas& canvas, const Layout& layout, Color 
                      controls.emote_mode_button.y + 10.0f * scale},
                     emote_wheel_hold_to_open_ ? "Hold" : "Toggle",
                     10.0f * scale, ink, TextWeight::regular);
-        canvas.fill_rounded_rect(controls.rickroll_toggle,
-            with_alpha(rickroll_enabled_ ? theme_.accent : theme_.elevated, open_progress_), r);
-        canvas.text({controls.rickroll_toggle.x + 12.0f * scale,
-                     controls.rickroll_toggle.y + 10.0f * scale},
-                    rickroll_enabled_ ? "Enabled" : "Disabled",
-                    11.0f * scale,
-                    rickroll_enabled_ ? contrast_ink(theme_.accent, open_progress_) : ink,
-                    TextWeight::regular);
         if (capturing_gui_keybind_) {
             canvas.text({layout.settings_list.x, row_y + row_stride * 6.0f},
                         "Press a key to bind; Escape cancels.", 11.0f * scale,
                         with_alpha(theme_.accent, open_progress_), TextWeight::regular);
-        } else if (rickroll_open_failed_) {
-            canvas.text({layout.settings_list.x, row_y + row_stride * 6.0f},
-                        "Could not open the default browser.", 11.0f * scale,
-                        with_alpha(theme_.muted, open_progress_), TextWeight::regular);
         } else {
             canvas.text({layout.settings_list.x, row_y + row_stride * 6.0f},
                         "Ctrl+Shift+S saves a profile; Ctrl+Shift+O loads one.",

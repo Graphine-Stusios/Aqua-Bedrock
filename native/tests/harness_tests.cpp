@@ -232,7 +232,6 @@ void test_config_round_trip_and_transactionality() {
     source_gui.set_gui_toggle_key(0x70);
     source_gui.set_emote_wheel_key('J');
     source_gui.set_emote_wheel_hold_to_open(false);
-    source_gui.set_rickroll_enabled(true);
     source_gui.set_vsync_enabled(false);
     require(source_gui.set_frame_limit(144),
             "frame limiter should accept a supported cap");
@@ -265,6 +264,19 @@ void test_config_round_trip_and_transactionality() {
     const aqua::harness::ConfigStore store(temp / "profiles" / "test.aqua-profile");
     const auto saved = store.save(source_modules, source_gui);
     require(saved.ok, "configuration should save atomically");
+    bool saw_legacy_record = false;
+    {
+        std::ifstream saved_file(store.path());
+        std::string saved_line;
+        while (std::getline(saved_file, saved_line)) {
+            if (saved_line.rfind("RICKROLL ", 0) == 0) {
+                saw_legacy_record = true;
+                require(saved_line == "RICKROLL 0",
+                        "removed joke setting should keep its record format and save as off");
+            }
+        }
+    }
+    require(saw_legacy_record, "the RICKROLL record should remain in the profile format");
 
     aqua::modules::ModuleRegistry restored_modules;
     aqua::modules::HudModuleRegistry restored_hud;
@@ -303,7 +315,6 @@ void test_config_round_trip_and_transactionality() {
             !restored_gui.animations_enabled() && restored_gui.gui_toggle_key() == 0x70 &&
             restored_gui.emote_wheel_key() == 'J' &&
             !restored_gui.emote_wheel_hold_to_open() &&
-            restored_gui.rickroll_enabled() &&
             !restored_gui.vsync_enabled() && restored_gui.frame_limit() == 144,
             "global UI settings should survive a restart");
     require(std::abs(restored_gui.theme().background_opacity - 0.73f) < 0.001f &&
@@ -377,6 +388,7 @@ void test_config_round_trip_and_transactionality() {
         legacy << "AQUA_HARNESS_CONFIG 3\n"
                << "GLOBAL 1 0.025 1 1 161 0 16 0 1 0.94 12 1 1 "
                << "18 19 24 238 43 118 251 255 243 243 246 255\n"
+               << "RICKROLL 1\n"
                << "END\n";
     }
     aqua::modules::ModuleRegistry legacy_v3_modules;
@@ -396,6 +408,8 @@ void test_config_round_trip_and_transactionality() {
             legacy_v3_gui.theme().accent.blue == 176 &&
             std::abs(legacy_v3_gui.grain_opacity()) < 0.001f,
             "version-three default appearance should migrate to the opaque minimal theme");
+    require(legacy_v3_loaded.ok,
+            "a legacy RICKROLL record should load without restoring the removed setting");
 
     const auto unavailable_path = temp / "unavailable.cfg";
     {
@@ -425,35 +439,6 @@ void test_config_round_trip_and_transactionality() {
     require(!cleanup_error, "temporary test configuration should be removed");
 }
 
-void test_rickroll_interface_toggle_requests_browser_open() {
-    aqua::modules::ModuleRegistry modules;
-    aqua::ui::ClickGui gui;
-    gui.set_ui_scale(1.0f); // hard-coded click coordinates below use the unit-scale layout
-    gui.open();
-    const aqua::ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
-    const auto click = [&gui, &modules, viewport](float x, float y) {
-        aqua::input::Event event{};
-        event.type = aqua::input::EventType::pointer_down;
-        event.button = aqua::input::MouseButton::left;
-        event.x = x;
-        event.y = y;
-        gui.handle_event(event, modules, viewport);
-    };
-
-    require(!gui.rickroll_enabled(), "Rick Roll should be disabled by default");
-    click(950.0f, 235.0f);
-    click(640.0f, 305.0f);
-    click(1390.0f, 621.0f);
-    require(gui.rickroll_enabled(), "the Interface Rick Roll toggle should turn on");
-    require(gui.take_rickroll_open_request(),
-            "enabling Rick Roll should request a browser open");
-    require(!gui.take_rickroll_open_request(),
-            "the Rick Roll request should be consumable only once");
-    click(1390.0f, 621.0f);
-    require(!gui.rickroll_enabled() && !gui.take_rickroll_open_request(),
-            "disabling Rick Roll should not request a browser open");
-}
-
 }
 
 int main() {
@@ -461,7 +446,6 @@ int main() {
         test_hud_module_data_labels();
         test_telemetry_statistics();
         test_config_round_trip_and_transactionality();
-        test_rickroll_interface_toggle_requests_browser_open();
         std::cout << "All standalone harness tests passed.\n";
         return 0;
     } catch (const std::exception& error) {

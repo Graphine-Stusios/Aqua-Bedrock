@@ -891,6 +891,10 @@ void test_context_menu_and_appearance_settings() {
             std::abs(gui.theme().background_opacity - ui::Theme{}.background_opacity) < 0.001f,
             "reset appearance should restore the shared default theme");
     gui.handle_event(pointer_event(input::EventType::pointer_down, 640.0f, 305.0f), registry, viewport);
+    canvas.labels.clear();
+    gui.render(canvas, registry, viewport, 0.016f);
+    require(!has_label("Fun: Rick Roll") && has_label("Module order / emote wheel"),
+            "Interface settings should not contain joke or placeholder entries");
     gui.handle_event(pointer_event(input::EventType::pointer_down, 1350.0f, 381.0f), registry, viewport);
     require(!gui.animations_enabled(),
             "interface settings should toggle Aqua UI animations");

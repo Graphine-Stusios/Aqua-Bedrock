@@ -185,7 +185,8 @@ ConfigResult ConfigStore::save(const modules::ModuleRegistry& modules, const ui:
                << (element.visible ? 1 : 0) << ' ' << (element.enabled ? 1 : 0) << ' '
                << (element.locked ? 1 : 0) << ' ' << static_cast<unsigned>(element.anchor) << '\n';
     }
-    output << "RICKROLL " << (gui.rickroll_enabled() ? 1 : 0) << '\n';
+    // Kept for profile compatibility; the removed joke setting is always off.
+    output << "RICKROLL 0\n";
     output << "END\n";
     output.flush();
     if (!output) {
@@ -400,11 +401,11 @@ ConfigResult ConfigStore::load(modules::ModuleRegistry& modules, ui::ClickGui& g
                 return {false, true, "A HUD layout value failed validation."};
             }
         } else if (kind == "RICKROLL") {
-            int enabled{};
-            if (!(record >> enabled) || !valid_bool(enabled)) {
-                return {false, true, "A Fun setting record is invalid."};
+            // The record remains part of the file format, but no longer restores state.
+            int legacy_value{};
+            if (!(record >> legacy_value) || !valid_bool(legacy_value)) {
+                return {false, true, "A legacy RICKROLL record is invalid."};
             }
-            staged_gui.set_rickroll_enabled(enabled != 0);
         }
     }
     if (!saw_end || input.bad()) return {false, true, "The configuration file is truncated or unreadable."};

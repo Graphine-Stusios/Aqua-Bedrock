@@ -199,14 +199,6 @@ public:
     void set_emote_wheel_hold_to_open(bool enabled) noexcept {
         emote_wheel_hold_to_open_ = enabled;
     }
-    bool rickroll_enabled() const noexcept { return rickroll_enabled_; }
-    void set_rickroll_enabled(bool enabled) noexcept { rickroll_enabled_ = enabled; }
-    bool take_rickroll_open_request() noexcept {
-        const bool requested = rickroll_open_requested_;
-        rickroll_open_requested_ = false;
-        return requested;
-    }
-    void set_rickroll_open_failed(bool failed) noexcept { rickroll_open_failed_ = failed; }
     Screen screen() const noexcept { return screen_; }
     std::string_view search_query() const noexcept { return search_query_; }
     std::string_view category_filter() const noexcept { return category_filter_; }
@@ -310,9 +302,6 @@ private:
     std::uint32_t gui_toggle_key_{0xA1};
     std::uint32_t emote_wheel_key_{'U'};
     bool emote_wheel_hold_to_open_{true};
-    bool rickroll_enabled_{};
-    bool rickroll_open_requested_{};
-    bool rickroll_open_failed_{};
     modules::RegistryError last_error_{modules::RegistryError::none};
     float tab_indicator_x_{};
     float tab_indicator_width_{};

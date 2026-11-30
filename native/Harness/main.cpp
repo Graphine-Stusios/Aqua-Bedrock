@@ -856,21 +856,9 @@ private:
         const bool was_open = gui_.target_visible();
         if (was_open) {
             gui_.handle_event(event, modules_, viewport());
-            process_gui_actions();
         }
         if (overlay_mode_ && was_open && !gui_.target_visible())
             set_overlay_gui_open(false, true);
-    }
-
-    void process_gui_actions() {
-        if (!gui_.take_rickroll_open_request()) return;
-        const auto result = ShellExecuteW(
-            window_, L"open",
-            L"https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            nullptr, nullptr, SW_SHOWNORMAL);
-        const bool failed = reinterpret_cast<INT_PTR>(result) <= 32;
-        gui_.set_rickroll_open_failed(failed);
-        if (failed) gui_.set_rickroll_enabled(false);
     }
 
     void key_down(std::uint32_t key, bool repeat) {
@@ -902,7 +890,6 @@ private:
             const bool was_capturing = gui_.capturing_keybind();
             const bool was_open = gui_.target_visible();
             gui_.handle_event(event, modules_, viewport());
-            process_gui_actions();
             if (overlay_mode_ && was_open && !gui_.target_visible()) {
                 set_overlay_gui_open(false, true);
                 return;
@@ -931,7 +918,6 @@ private:
         event.key_code = key;
         if (gui_.target_visible()) {
             gui_.handle_event(event, modules_, viewport());
-            process_gui_actions();
         }
         apply_module_key(key, key_modifiers(), false);
     }
