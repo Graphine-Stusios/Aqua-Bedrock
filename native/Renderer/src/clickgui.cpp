@@ -21,8 +21,6 @@ namespace {
 constexpr float base_panel_width = 1100.0f;
 constexpr float base_panel_height = 680.0f;
 constexpr float ui_radius = 6.0f;
-constexpr float module_row_height = 56.0f;
-constexpr float module_row_gap = 8.0f;
 constexpr float setting_row_height = 62.0f;
 constexpr float hud_anchor_control_y = 242.0f;
 constexpr float hud_lock_control_y = 280.0f;
@@ -91,30 +89,43 @@ HudPreviewLayout make_hud_preview_layout(Rect preview, float scale, Viewport vie
         viewport.width <= 0.0f || viewport.height <= 0.0f) return {};
     const float preview_scale = std::min(available.width / viewport.width,
                                          available.height / viewport.height);
-    return {available, preview_scale};
+    const float width = viewport.width * preview_scale;
+    const float height = viewport.height * preview_scale;
+    return {{available.x + (available.width - width) * 0.5f,
+             available.y + (available.height - height) * 0.5f, width, height},
+            preview_scale};
 }
 
-struct ModuleListLayout {
+struct ModuleGridLayout {
     Rect bounds;
-    float row_height{};
-    float gap{};
+    float card_width{};
+    float card_height{};
+    float horizontal_gap{};
+    float vertical_gap{};
+    std::size_t columns{2};
 
-    Rect row(std::size_t index, float scroll_offset) const noexcept {
-        return {bounds.x,
-                bounds.y + static_cast<float>(index) * (row_height + gap) - scroll_offset,
-                bounds.width, row_height};
+    Rect card(std::size_t index, float scroll_offset) const noexcept {
+        const auto row = index / columns;
+        const auto column = index % columns;
+        return {bounds.x + static_cast<float>(column) * (card_width + horizontal_gap),
+                bounds.y + static_cast<float>(row) * (card_height + vertical_gap) - scroll_offset,
+                card_width, card_height};
     }
 
     float content_height(std::size_t item_count) const noexcept {
         if (item_count == 0) return 0.0f;
-        return static_cast<float>(item_count) * row_height +
-               static_cast<float>(item_count - 1) * gap + module_grid_bottom_padding *
-                   (row_height / module_row_height);
+        const auto rows = (item_count + columns - 1) / columns;
+        return static_cast<float>(rows) * card_height +
+               static_cast<float>(rows - 1) * vertical_gap +
+               module_grid_bottom_padding * (card_height / 76.0f);
     }
 };
 
-ModuleListLayout make_module_list(Rect bounds, float scale) noexcept {
-    return {bounds, module_row_height * scale, module_row_gap * scale};
+ModuleGridLayout make_module_grid(Rect bounds, float scale) noexcept {
+    constexpr std::size_t columns = 2;
+    const float horizontal_gap = 12.0f * scale;
+    return {bounds, std::max(0.0f, (bounds.width - horizontal_gap) / static_cast<float>(columns)),
+            76.0f * scale, horizontal_gap, 12.0f * scale, columns};
 }
 
 struct SettingsLayout {
@@ -210,6 +221,14 @@ std::optional<ResourceId> module_icon(const modules::ModuleDescriptor& module) n
     return std::nullopt;
 }
 
+ResourceId category_icon(std::string_view category) noexcept {
+    if (category == "Utility") return ResourceId::cat_utility;
+    if (category == "Info") return ResourceId::cat_info;
+    if (category == "Input") return ResourceId::cat_input;
+    if (category == "Interface") return ResourceId::cat_interface;
+    return ResourceId::module_category;
+}
+
 std::string_view anchor_label(HudAnchor anchor) noexcept {
     switch (anchor) {
     case HudAnchor::top_left: return "Top left";
@@ -296,6 +315,7 @@ struct ClickGui::Layout {
     Rect header;
     Rect modules_tab;
     Rect hud_tab;
+    Rect profiles_tab;
     Rect settings_tab;
     Rect close_button;
     Rect search;
@@ -303,6 +323,9 @@ struct ClickGui::Layout {
     Rect module_list;
     Rect module_settings_pane;
     Rect settings_list;
+    Rect profile_save_button;
+    Rect profile_reset_button;
+    Rect profile_list;
     Rect hud_canvas;
     Rect hud_sidebar;
 };
@@ -321,6 +344,14 @@ void ClickGui::set_theme(Theme theme) noexcept {
     theme.corner_radius = std::clamp(theme.corner_radius, 4.0f, 24.0f);
     theme.border_thickness = std::clamp(theme.border_thickness, 0.5f, 2.5f);
     theme_ = theme;
+}
+
+bool ClickGui::take_profile_command(ProfileCommand& command, std::string& name) {
+    if (pending_profile_command_ == ProfileCommand::none) return false;
+    command = std::exchange(pending_profile_command_, ProfileCommand::none);
+    name = std::move(pending_profile_name_);
+    pending_profile_name_.clear();
+    return true;
 }
 
 void ClickGui::set_ui_scale(float scale) noexcept {
@@ -406,29 +437,42 @@ ClickGui::Layout ClickGui::make_layout(Viewport viewport) const noexcept {
     const Rect header{panel.x, panel.y, panel.width, 72.0f * scale};
     const float body_top = panel.y + 88.0f * scale;
     const float body_height = panel.height - 112.0f * scale;
-    const float search_height = 40.0f * scale;
-    const float columns_top = body_top + search_height + 16.0f * scale;
+    const float columns_top = body_top + 56.0f * scale;
     const float columns_height = panel.y + panel.height - 24.0f * scale - columns_top;
     const float cat_w = 172.0f * scale;
-    const float list_w = 452.0f * scale;
     const float gap = 16.0f * scale;
-    const float settings_x = panel.x + 24.0f * scale + cat_w + gap + list_w + gap;
-    const float settings_w = panel.x + panel.width - 24.0f * scale - settings_x;
+    const float list_x = panel.x + 24.0f * scale + cat_w + gap;
+    const float list_right = panel.x + panel.width - 24.0f * scale;
+    const float available_list_width = std::max(0.0f, list_right - list_x);
+    const bool drawer_open = !selected_module_id_.empty() &&
+        (screen_ == Screen::modules || screen_ == Screen::module_settings);
+    const float drawer_width = std::min(340.0f * scale, available_list_width * 0.48f);
+    const float list_width = drawer_open
+        ? std::max(0.0f, available_list_width - drawer_width - gap)
+        : available_list_width;
     return {
         scale,
         viewport.width,
         viewport.height,
         panel,
         header,
-        {panel.x + 226.0f * scale, panel.y + 17.0f * scale, 126.0f * scale, 38.0f * scale},
-        {panel.x + 362.0f * scale, panel.y + 17.0f * scale, 144.0f * scale, 38.0f * scale},
-        {panel.x + 516.0f * scale, panel.y + 17.0f * scale, 132.0f * scale, 38.0f * scale},
+        {panel.x + 132.0f * scale, panel.y + 17.0f * scale, 100.0f * scale, 38.0f * scale},
+        {panel.x + 236.0f * scale, panel.y + 17.0f * scale, 116.0f * scale, 38.0f * scale},
+        {panel.x + 356.0f * scale, panel.y + 17.0f * scale, 104.0f * scale, 38.0f * scale},
+        {panel.x + 464.0f * scale, panel.y + 17.0f * scale, 100.0f * scale, 38.0f * scale},
         {panel.x + panel.width - 54.0f * scale, panel.y + 19.0f * scale, 34.0f * scale, 34.0f * scale},
-        {panel.x + 24.0f * scale, body_top, panel.width - 48.0f * scale, search_height},
+        {panel.x + 582.0f * scale, panel.y + 19.0f * scale,
+         std::max(0.0f, panel.width - 660.0f * scale), 34.0f * scale},
         {panel.x + 24.0f * scale, columns_top, cat_w, columns_height},
-        {panel.x + 24.0f * scale + cat_w + gap, columns_top, list_w, columns_height},
-        {settings_x, columns_top, settings_w, columns_height},
+        {list_x, columns_top, list_width, columns_height},
+        drawer_open
+            ? Rect{list_x + list_width + gap, columns_top, drawer_width, columns_height}
+            : Rect{},
         {panel.x + 24.0f * scale, body_top, panel.width - 48.0f * scale, body_height},
+        {panel.x + 24.0f * scale, body_top + 72.0f * scale, 164.0f * scale, 38.0f * scale},
+        {panel.x + 200.0f * scale, body_top + 72.0f * scale, 144.0f * scale, 38.0f * scale},
+        {panel.x + 24.0f * scale, body_top + 132.0f * scale,
+         panel.width - 48.0f * scale, std::max(0.0f, body_height - 132.0f * scale)},
         {panel.x + 24.0f * scale, body_top, panel.width - 324.0f * scale, body_height},
         {panel.x + panel.width - 284.0f * scale, body_top, 260.0f * scale, body_height}
     };
@@ -467,7 +511,7 @@ bool ClickGui::handle_event(const input::Event& event, modules::ModuleRegistry& 
             for (const auto& module : registry.modules()) {
                 if (matches_filter(module)) ++count;
             }
-            const auto list = make_module_list(layout.module_list, layout.scale);
+            const auto list = make_module_grid(layout.module_list, layout.scale);
             const float content_height = list.content_height(count);
             scroll_offset_ = std::clamp(scroll_offset_ - event.scroll_delta * 32.0f * layout.scale, 0.0f,
                                         std::max(0.0f, content_height - layout.module_list.height));
@@ -576,7 +620,7 @@ void ClickGui::handle_pointer_down(const input::Event& event, modules::ModuleReg
                     }
                     case ModuleContextAction::open_settings:
                         selected_module_id_ = module->id;
-                        screen_ = Screen::module_settings;
+                        screen_ = Screen::modules;
                         module_settings_scroll_ = 0.0f;
                         expanded_dropdown_id_.clear();
                         open_color_picker_id_.clear();
@@ -613,9 +657,40 @@ void ClickGui::handle_pointer_down(const input::Event& event, modules::ModuleReg
         search_focused_ = false;
         return;
     }
+    if (contains(layout.profiles_tab, event.x, event.y) && primary) {
+        screen_ = Screen::profiles;
+        search_focused_ = false;
+        return;
+    }
     if (contains(layout.settings_tab, event.x, event.y) && primary) {
         screen_ = Screen::settings;
         search_focused_ = false;
+        return;
+    }
+
+    if (screen_ == Screen::profiles) {
+        if (!primary) return;
+        if (contains(layout.profile_save_button, event.x, event.y)) {
+            pending_profile_command_ = ProfileCommand::save_new;
+            pending_profile_name_.clear();
+            return;
+        }
+        if (contains(layout.profile_reset_button, event.x, event.y)) {
+            pending_profile_command_ = ProfileCommand::reset_defaults;
+            pending_profile_name_.clear();
+            return;
+        }
+        if (contains(layout.profile_list, event.x, event.y)) {
+            constexpr float row_height = 56.0f;
+            constexpr float row_gap = 8.0f;
+            const float stride = (row_height + row_gap) * layout.scale;
+            const auto index = static_cast<std::size_t>(
+                std::max(0.0f, std::floor((event.y - layout.profile_list.y) / stride)));
+            if (index < available_profiles_.size()) {
+                pending_profile_command_ = ProfileCommand::load_named;
+                pending_profile_name_ = available_profiles_[index];
+            }
+        }
         return;
     }
 
@@ -654,11 +729,11 @@ void ClickGui::handle_pointer_down(const input::Event& event, modules::ModuleReg
         }
 
         if (contains(layout.module_list, event.x, event.y)) {
-            const auto list = make_module_list(layout.module_list, layout.scale);
+            const auto list = make_module_grid(layout.module_list, layout.scale);
             std::size_t visible_index = 0;
             for (const auto& module : registry.modules()) {
                 if (!matches_filter(module)) continue;
-                const Rect row = list.row(visible_index++, scroll_offset_);
+                const Rect row = list.card(visible_index++, scroll_offset_);
                 if (!contains(row, event.x, event.y)) continue;
                 if (event.button == input::MouseButton::right) {
                     context_menu_open_ = true;
@@ -668,11 +743,12 @@ void ClickGui::handle_pointer_down(const input::Event& event, modules::ModuleReg
                     return;
                 }
 
-                const float btn_y = row.y + (row.height - 28.0f * layout.scale) * 0.5f;
-                const Rect settings_button{row.x + row.width - 38.0f * layout.scale, btn_y,
-                                           28.0f * layout.scale, 28.0f * layout.scale};
-                const Rect toggle_button{row.x + row.width - 96.0f * layout.scale, btn_y,
-                                         50.0f * layout.scale, 28.0f * layout.scale};
+                const Rect settings_button{row.x + row.width - 34.0f * layout.scale,
+                                           row.y + 10.0f * layout.scale,
+                                           24.0f * layout.scale, 28.0f * layout.scale};
+                const Rect toggle_button{row.x + row.width - 90.0f * layout.scale,
+                                          row.y + 12.0f * layout.scale,
+                                          48.0f * layout.scale, 24.0f * layout.scale};
                 if (primary && contains(toggle_button, event.x, event.y) &&
                     module.availability == modules::ModuleAvailability::available) {
                     const bool enabled = !module.enabled;
@@ -680,7 +756,18 @@ void ClickGui::handle_pointer_down(const input::Event& event, modules::ModuleReg
                     hud_studio_.set_enabled(module.id, enabled);
                     return;
                 }
-                if (primary && (contains(settings_button, event.x, event.y) || contains(row, event.x, event.y))) {
+                if (primary && contains(settings_button, event.x, event.y)) {
+                    if (selected_module_id_ == module.id) {
+                        selected_module_id_.clear();
+                    } else {
+                        selected_module_id_ = module.id;
+                        module_settings_scroll_ = 0.0f;
+                        expanded_dropdown_id_.clear();
+                        open_color_picker_id_.clear();
+                    }
+                    return;
+                }
+                if (primary && contains(row, event.x, event.y)) {
                     if (selected_module_id_ != module.id) {
                         selected_module_id_ = module.id;
                         module_settings_scroll_ = 0.0f;
@@ -1343,11 +1430,11 @@ void ClickGui::render(Canvas& canvas, const modules::ModuleRegistry& registry, V
     const auto layout = make_layout(viewport);
     std::string_view target_hovered_module;
     if (screen_ == Screen::modules && contains(layout.module_list, pointer_x_, pointer_y_)) {
-        const auto list = make_module_list(layout.module_list, layout.scale);
+        const auto list = make_module_grid(layout.module_list, layout.scale);
         std::size_t visible_index = 0;
         for (const auto& module : registry.modules()) {
             if (!matches_filter(module)) continue;
-            if (contains(list.row(visible_index++, scroll_offset_), pointer_x_, pointer_y_)) {
+            if (contains(list.card(visible_index++, scroll_offset_), pointer_x_, pointer_y_)) {
                 target_hovered_module = module.id;
                 break;
             }
@@ -1406,11 +1493,14 @@ void ClickGui::render(Canvas& canvas, const modules::ModuleRegistry& registry, V
     };
     const bool modules_active = screen_ == Screen::modules || screen_ == Screen::module_settings;
     const bool hud_active = screen_ == Screen::hud_editor;
+    const bool profiles_active = screen_ == Screen::profiles;
     const bool settings_active = screen_ == Screen::settings;
     draw_tab(layout.modules_tab, ResourceId::nav_modules, "Modules", modules_active);
     draw_tab(layout.hud_tab, ResourceId::nav_hud_editor, "HUD Editor", hud_active);
+    draw_tab(layout.profiles_tab, ResourceId::nav_profiles, "Profiles", profiles_active);
     draw_tab(layout.settings_tab, ResourceId::nav_settings, "Settings", settings_active);
     const Rect target_tab = hud_active ? layout.hud_tab
+        : profiles_active ? layout.profiles_tab
         : settings_active ? layout.settings_tab : layout.modules_tab;
     const float target_indicator_x = target_tab.x + 10.0f * layout.scale;
     const float target_indicator_width = target_tab.width - 20.0f * layout.scale;
@@ -1448,6 +1538,7 @@ void ClickGui::render(Canvas& canvas, const modules::ModuleRegistry& registry, V
     case Screen::modules: draw_modules(canvas, registry, layout, ink); break;
     case Screen::module_settings: draw_module_settings(canvas, registry, layout, ink); break;
     case Screen::hud_editor: draw_hud_editor(canvas, registry, layout, ink, viewport); break;
+    case Screen::profiles: draw_profiles(canvas, layout, ink); break;
     case Screen::settings: draw_global_settings(canvas, layout, ink); break;
     }
     draw_context_menu(canvas, registry, layout);
@@ -1462,9 +1553,9 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
          r, theme_.border_thickness * scale, open_progress_, true});
     const bool search_icon = canvas.draw_icon(
         ResourceId::control_search,
-        {layout.search.x + 12.0f * scale, layout.search.y + 11.0f * scale,
+        {layout.search.x + 9.0f * scale, layout.search.y + 8.0f * scale,
          18.0f * scale, 18.0f * scale}, with_alpha(theme_.muted, open_progress_));
-    canvas.text({layout.search.x + (search_icon ? 38.0f : 14.0f) * scale, layout.search.y + 12.0f * scale},
+    canvas.text({layout.search.x + (search_icon ? 34.0f : 12.0f) * scale, layout.search.y + 9.0f * scale},
                 search_query_.empty() ? "Search modules..." : search_query_,
                 13.0f * scale, search_query_.empty() ? with_alpha(theme_.muted, open_progress_) : ink,
                 TextWeight::regular);
@@ -1473,20 +1564,25 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
                 "CATEGORIES", 10.5f * scale, with_alpha(theme_.muted, open_progress_), TextWeight::semibold);
     const float category_start_y = layout.category_list.y + 24.0f * scale;
     const float category_height = 38.0f * scale;
-    const auto draw_category = [&](const Rect& rect, std::string_view label, bool active) {
-        canvas.text({rect.x + 8.0f * scale, rect.y + 11.0f * scale}, label,
+    const auto draw_category = [&](const Rect& rect, std::string_view label, ResourceId icon, bool active) {
+        canvas.draw_icon(icon,
+                         {rect.x + 8.0f * scale, rect.y + 10.0f * scale,
+                          18.0f * scale, 18.0f * scale},
+                         with_alpha(active ? theme_.accent : theme_.muted, open_progress_));
+        const float label_x = rect.x + 34.0f * scale;
+        canvas.text({label_x, rect.y + 11.0f * scale}, label,
                     13.0f * scale, active ? ink : with_alpha(theme_.muted, open_progress_),
                     active ? TextWeight::semibold : TextWeight::regular);
         if (active) {
             const auto metrics = canvas.measure_text(label, {13.0f * scale, ink, TextWeight::semibold, ui_font_family});
-            canvas.line({rect.x + 8.0f * scale, rect.y + rect.height - 4.0f * scale},
-                        {rect.x + 8.0f * scale + std::max(metrics.width, 28.0f * scale),
+            canvas.line({label_x, rect.y + rect.height - 4.0f * scale},
+                        {label_x + std::max(metrics.width, 28.0f * scale),
                          rect.y + rect.height - 4.0f * scale},
                         with_alpha(theme_.accent, open_progress_), 2.0f * scale);
         }
     };
     const Rect all_rect{layout.category_list.x, category_start_y, layout.category_list.width, category_height};
-    draw_category(all_rect, "All modules", category_filter_.empty());
+    draw_category(all_rect, "All modules", ResourceId::module_category, category_filter_.empty());
 
     std::size_t category_index = 0;
     for (std::size_t i = 0; i < registry.modules().size(); ++i) {
@@ -1494,56 +1590,54 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
         const auto& category = registry.modules()[i].category;
         const Rect rect{layout.category_list.x, category_start_y + static_cast<float>(++category_index) * category_height,
                         layout.category_list.width, category_height};
-        draw_category(rect, category, category_filter_ == category);
+        draw_category(rect, category, category_icon(category), category_filter_ == category);
     }
 
     canvas.push_clip(layout.module_list);
-    const auto list = make_module_list(layout.module_list, scale);
+    const auto grid = make_module_grid(layout.module_list, scale);
     std::size_t visible_index = 0;
-    const modules::ModuleDescriptor* first_visible = nullptr;
     for (const auto& module : registry.modules()) {
         if (!matches_filter(module)) continue;
-        if (first_visible == nullptr) first_visible = &module;
-        const Rect row = list.row(visible_index++, scroll_offset_);
-        if (row.y + row.height < layout.module_list.y ||
-            row.y > layout.module_list.y + layout.module_list.height)
+        const Rect card = grid.card(visible_index++, scroll_offset_);
+        if (card.y + card.height < layout.module_list.y ||
+            card.y > layout.module_list.y + layout.module_list.height)
             continue;
         const bool selected = module.id == selected_module_id_;
         const bool hovered = module.id == hovered_module_id_;
         const float hover_progress = hovered ? module_hover_progress_ : 0.0f;
-        draw_glass_surface(canvas, row,
+        draw_glass_surface(canvas, card,
             {selected ? theme_.elevated : interpolate(theme_.surface, theme_.elevated, hover_progress),
              selected ? theme_.accent : theme_.separator,
              r, theme_.border_thickness * scale,
              open_progress_, theme_.border_enabled || selected});
 
         const auto icon = module_icon(module);
-        const float text_left = icon ? (row.x + 42.0f * scale) : (row.x + 14.0f * scale);
+        const float text_left = icon ? (card.x + 40.0f * scale) : (card.x + 12.0f * scale);
         if (icon) {
             canvas.draw_icon(*icon,
-                             {row.x + 14.0f * scale, row.y + (row.height - 18.0f * scale) * 0.5f,
+                             {card.x + 12.0f * scale, card.y + 12.0f * scale,
                               18.0f * scale, 18.0f * scale},
                              module.enabled ? with_alpha(theme_.accent, open_progress_) : with_alpha(theme_.muted, open_progress_));
         }
-        const float btn_y = row.y + (row.height - 28.0f * scale) * 0.5f;
-        const Rect settings_button{row.x + row.width - 38.0f * scale, btn_y,
-                                   28.0f * scale, 28.0f * scale};
-        const Rect toggle_button{row.x + row.width - 96.0f * scale, btn_y,
-                                 50.0f * scale, 28.0f * scale};
+        const Rect settings_button{card.x + card.width - 34.0f * scale,
+                                   card.y + 10.0f * scale, 24.0f * scale, 28.0f * scale};
+        const Rect toggle_button{card.x + card.width - 90.0f * scale,
+                                 card.y + 12.0f * scale, 48.0f * scale, 24.0f * scale};
 
-        const float text_max_w = std::max(40.0f, toggle_button.x - text_left - 12.0f * scale);
-        canvas.draw_text({text_left, row.y + 11.0f * scale}, module.name,
+        const float text_max_w = std::max(40.0f, toggle_button.x - text_left - 8.0f * scale);
+        canvas.draw_text({text_left, card.y + 13.0f * scale}, module.name,
                          {13.0f * scale, ink, TextWeight::semibold, ui_font_family,
                           text_max_w, 18.0f * scale, false});
-        canvas.draw_text({text_left, row.y + 30.0f * scale}, module.description,
+        canvas.draw_text({card.x + 12.0f * scale, card.y + 47.0f * scale}, module.description,
                          {11.0f * scale, with_alpha(theme_.muted, open_progress_), TextWeight::regular,
-                          ui_font_family, text_max_w, 16.0f * scale, false});
+                          ui_font_family, std::max(40.0f, card.width - 24.0f * scale),
+                          15.0f * scale, false});
 
         if (module.availability == modules::ModuleAvailability::available) {
             canvas.fill_rounded_rect(toggle_button,
                 with_alpha(module.enabled ? theme_.accent : theme_.disabled, open_progress_), r);
-            canvas.text({toggle_button.x + (module.enabled ? 15.0f : 12.0f) * scale,
-                         toggle_button.y + 7.5f * scale},
+            canvas.text({toggle_button.x + (module.enabled ? 14.0f : 11.0f) * scale,
+                         toggle_button.y + 6.0f * scale},
                         module.enabled ? "ON" : "OFF",
                         10.5f * scale, module.enabled ? contrast_ink(theme_.accent, open_progress_) : ink,
                         TextWeight::semibold);
@@ -1551,9 +1645,9 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
                 with_alpha(selected ? theme_.accent : theme_.elevated, open_progress_), r);
             const Color gear_ink = selected ? contrast_ink(theme_.accent, open_progress_) : ink;
             if (!canvas.draw_icon(ResourceId::nav_settings,
-                    {settings_button.x + 6.0f * scale, settings_button.y + 6.0f * scale,
+                    {settings_button.x + 4.0f * scale, settings_button.y + 5.0f * scale,
                      16.0f * scale, 16.0f * scale}, gear_ink)) {
-                canvas.text({settings_button.x + 7.0f * scale, settings_button.y + 8.0f * scale},
+                canvas.text({settings_button.x + 6.0f * scale, settings_button.y + 7.0f * scale},
                             "...", 10.0f * scale, gear_ink, TextWeight::semibold);
             }
         }
@@ -1567,12 +1661,12 @@ void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& regis
                     message, 13.0f * scale, with_alpha(theme_.muted, open_progress_), TextWeight::regular);
     }
 
+    if (layout.module_settings_pane.width <= 0.0f) return;
     const Rect pane = layout.module_settings_pane;
     draw_glass_surface(canvas, pane,
         {theme_.surface, theme_.separator, r, theme_.border_thickness * scale,
          open_progress_, theme_.border_enabled});
-    const auto* selected_module = selected_module_id_.empty()
-        ? first_visible : registry.find_module(selected_module_id_);
+    const auto* selected_module = registry.find_module(selected_module_id_);
     if (selected_module == nullptr) {
         canvas.text({pane.x + 16.0f * scale, pane.y + 20.0f * scale},
                     "Select a module to configure.", 12.5f * scale,
@@ -2288,6 +2382,57 @@ void ClickGui::draw_context_menu(Canvas& canvas, const modules::ModuleRegistry& 
             break;
         }
     }
+}
+
+void ClickGui::draw_profiles(Canvas& canvas, const Layout& layout, Color ink) {
+    const float scale = layout.scale;
+    const float radius = ui_radius * scale;
+    const Rect area = layout.settings_list;
+    canvas.text({area.x, area.y}, "Profiles", 17.0f * scale, ink, TextWeight::semibold);
+    canvas.text({area.x, area.y + 27.0f * scale},
+                "Save or restore module and interface configurations.",
+                12.0f * scale, with_alpha(theme_.muted, open_progress_), TextWeight::regular);
+
+    canvas.fill_rounded_rect(layout.profile_save_button,
+                             with_alpha(theme_.accent, open_progress_), radius);
+    canvas.text({layout.profile_save_button.x + 14.0f * scale,
+                 layout.profile_save_button.y + 11.0f * scale},
+                "Save new profile", 12.0f * scale,
+                contrast_ink(theme_.accent, open_progress_), TextWeight::semibold);
+    canvas.fill_rounded_rect(layout.profile_reset_button,
+                             with_alpha(theme_.surface, open_progress_), radius);
+    canvas.text({layout.profile_reset_button.x + 14.0f * scale,
+                 layout.profile_reset_button.y + 11.0f * scale},
+                "Reset defaults", 12.0f * scale, ink, TextWeight::regular);
+
+    if (available_profiles_.empty()) {
+        canvas.text({layout.profile_list.x, layout.profile_list.y + 8.0f * scale},
+                    "No saved profiles are available.", 12.0f * scale,
+                    with_alpha(theme_.muted, open_progress_), TextWeight::regular);
+        return;
+    }
+
+    constexpr float row_height = 56.0f;
+    constexpr float row_gap = 8.0f;
+    canvas.push_clip(layout.profile_list);
+    for (std::size_t i = 0; i < available_profiles_.size(); ++i) {
+        const Rect row{layout.profile_list.x,
+                       layout.profile_list.y + static_cast<float>(i) *
+                           (row_height + row_gap) * scale,
+                       layout.profile_list.width, row_height * scale};
+        if (row.y > layout.profile_list.y + layout.profile_list.height) break;
+        draw_glass_surface(canvas, row,
+            {theme_.surface, theme_.separator, radius,
+             theme_.border_thickness * scale, open_progress_, true});
+        canvas.draw_text({row.x + 14.0f * scale, row.y + 18.0f * scale},
+                         available_profiles_[i],
+                         {13.0f * scale, ink, TextWeight::semibold, ui_font_family,
+                          std::max(40.0f, row.width - 132.0f * scale), 20.0f * scale, false});
+        canvas.text({row.x + row.width - 76.0f * scale, row.y + 19.0f * scale},
+                    "LOAD", 10.5f * scale, with_alpha(theme_.accent, open_progress_),
+                    TextWeight::semibold);
+    }
+    canvas.pop_clip();
 }
 
 void ClickGui::draw_global_settings(Canvas& canvas, const Layout& layout, Color ink) {

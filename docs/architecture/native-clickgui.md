@@ -74,7 +74,7 @@ than relying on decorative raster assets.
   forward gameplay input.
 - `native/Renderer/include/aqua/clickgui.hpp` defines the UI model and abstract
   `Canvas`. A future renderer supplies text, clipping, primitive drawing, and
-  optional image/icon drawing. Text requests use the installed `Segoe UI`
+  optional image/icon drawing. Text requests use the installed `Inter`
   family; no font files are bundled. Module logic is not implemented in the
   renderer.
 - `native/Renderer/include/aqua/resource_catalog.hpp` defines stable IDs and
@@ -86,7 +86,11 @@ than relying on decorative raster assets.
   scale, visibility, and defaults. Drag, resize, snapping, selection, and reset
   operations do not require a graphics backend.
 
-The screens are Modules, module settings, HUD Editor, and Settings.
+The top navigation contains Modules, HUD Editor, Profiles, and Settings.
+Modules uses an icon sidebar, a two-column module-card grid, and a right-side
+settings drawer opened from a card. Active navigation and categories use the
+accent underline; the default UI uses black surfaces, one shared corner radius,
+and one accent color.
 Search matches registered module IDs, names, and descriptions; category filters
 are derived only from registered module descriptors. Release builds currently
 show ten modules: FPS, CPU Usage, Memory Usage, Session Timer, Keystrokes, CPS,
@@ -261,7 +265,9 @@ The resource root is the directory containing `branding/`, `textures/`, and
 | Aqua logo | `branding/logo.png` | PNG, 1920×1920 | Navigation branding; optional, contain-fit |
 | Grain | `textures/aqua-grain.png` | PNG, 1024×1024 | Optional tiled panel texture |
 | Soft grain | `textures/aqua-grain-soft.png` | PNG, 1024×1024 | Default optional tiled panel texture |
-| Navigation icons | `icons/nav-*.svg` | SVG | Modules, HUD Editor, Settings |
+| Navigation icons | `icons/nav-*.svg` | SVG | Modules, HUD Editor, Profiles, Settings |
+| Category icons | `icons/cat-*.svg` | SVG | Utility, Info, Input, Interface |
+| Module icons | `icons/module-*.svg` | SVG | Module cards and categories |
 | Control icons | `icons/control-*.svg` | SVG | Search, close, dropdown, reset, keybind, palette, visibility |
 
 SVG icons are original Aqua assets. Switches, sliders, cards, buttons, and

@@ -102,8 +102,8 @@ enum class GrainTexture {
 
 struct Theme {
     Color background{0, 0, 0, 255};
-    Color surface{10, 10, 10, 255};
-    Color elevated{18, 18, 18, 255};
+    Color surface{0, 0, 0, 255};
+    Color elevated{0, 0, 0, 255};
     Color separator{34, 34, 34, 255};
     Color accent{43, 118, 251, 255};
     Color text{255, 255, 255, 255};

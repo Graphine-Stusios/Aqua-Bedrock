@@ -227,7 +227,12 @@ void test_resource_catalog_and_fallbacks() {
     require(catalog.status(ResourceId::nav_modules) == ResourceStatus::loaded &&
             backend.roots.size() == resources.size() && backend.roots.front() == "ui-resources",
             "catalog should register each relative resource against the supplied root");
-    const std::array<std::pair<ResourceId, std::string_view>, 8> module_icons{{
+    const std::array<std::pair<ResourceId, std::string_view>, 13> new_icons{{
+        {ResourceId::nav_profiles, "icons/nav-profiles.svg"},
+        {ResourceId::cat_utility, "icons/cat-utility.svg"},
+        {ResourceId::cat_info, "icons/cat-info.svg"},
+        {ResourceId::cat_input, "icons/cat-input.svg"},
+        {ResourceId::cat_interface, "icons/cat-interface.svg"},
         {ResourceId::module_stopwatch, "icons/module-stopwatch.svg"},
         {ResourceId::module_hourglass, "icons/module-hourglass.svg"},
         {ResourceId::module_music, "icons/module-music.svg"},
@@ -237,7 +242,7 @@ void test_resource_catalog_and_fallbacks() {
         {ResourceId::module_crosshair, "icons/module-crosshair.svg"},
         {ResourceId::module_camera, "icons/module-camera.svg"}
     }};
-    for (const auto& [id, path] : module_icons) {
+    for (const auto& [id, path] : new_icons) {
         const auto descriptor = std::find_if(resources.begin(), resources.end(),
             [id](const ResourceDescriptor& item) { return item.id == id; });
         require(descriptor != resources.end() && descriptor->relative_path == path &&
@@ -313,6 +318,12 @@ void test_new_module_icons_render() {
                     modules::RegistryError::none,
                 "new icon test module should register");
     }
+    for (const auto category : {"Info", "Input", "Interface"}) {
+        require(registry.register_module(make_module(
+                    std::string("category.") + category, category, category)) ==
+                    modules::RegistryError::none,
+                "category icon test module should register");
+    }
 
     ui::ClickGui gui;
     gui.open();
@@ -322,6 +333,53 @@ void test_new_module_icons_render() {
         require(std::find(canvas.icons.begin(), canvas.icons.end(), module.second) != canvas.icons.end(),
                 "each new module icon should be requested while drawing its menu card");
     }
+    for (const auto icon : {ui::ResourceId::cat_utility, ui::ResourceId::cat_info,
+                            ui::ResourceId::cat_input, ui::ResourceId::cat_interface,
+                            ui::ResourceId::nav_profiles}) {
+        require(std::find(canvas.icons.begin(), canvas.icons.end(), icon) != canvas.icons.end(),
+                "category and Profiles icons should be requested while drawing the menu");
+    }
+}
+
+void test_profiles_tab() {
+    using namespace aqua;
+    modules::ModuleRegistry registry;
+    ui::ClickGui gui;
+    gui.set_available_profiles({"Default"});
+    gui.open();
+    const ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 820.0f, 236.0f),
+                     registry, viewport);
+    require(gui.screen() == ui::Screen::profiles,
+            "Profiles should be available from the top navigation");
+
+    RecordingCanvas canvas;
+    gui.render(canvas, registry, viewport, 0.1f);
+    require(std::find(canvas.labels.begin(), canvas.labels.end(), "Profiles") != canvas.labels.end() &&
+            std::find(canvas.labels.begin(), canvas.labels.end(), "Default") != canvas.labels.end(),
+            "the Profiles page should show its title and available profile names");
+
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 516.0f, 379.0f),
+                     registry, viewport);
+    ui::ClickGui::ProfileCommand command{};
+    std::string name;
+    require(gui.take_profile_command(command, name) &&
+            command == ui::ClickGui::ProfileCommand::save_new && name.empty(),
+            "Save new profile should emit a one-shot save command");
+
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 500.0f, 448.0f),
+                     registry, viewport);
+    require(gui.take_profile_command(command, name) &&
+            command == ui::ClickGui::ProfileCommand::load_named && name == "Default",
+            "Selecting a listed profile should emit its load command");
+
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 700.0f, 379.0f),
+                     registry, viewport);
+    require(gui.take_profile_command(command, name) &&
+            command == ui::ClickGui::ProfileCommand::reset_defaults,
+            "Reset defaults should emit a one-shot profile command");
+    require(!gui.take_profile_command(command, name),
+            "profile commands should be consumed only once");
 }
 
 void test_clickgui_interactions() {
@@ -345,7 +403,7 @@ void test_clickgui_interactions() {
     require(search_label != canvas.labels.end(),
             "search input placeholder should be rendered");
 
-    require(gui.handle_event(pointer_event(input::EventType::pointer_down, 750.0f, 308.0f), registry, viewport),
+    require(gui.handle_event(pointer_event(input::EventType::pointer_down, 1100.0f, 236.0f), registry, viewport),
             "open GUI should consume pointer input");
     input::Event search_text;
     search_text.type = input::EventType::text_input;
@@ -363,7 +421,7 @@ void test_clickgui_interactions() {
     }
     require(found_alpha && !found_beta, "module search should filter names without case sensitivity");
 
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 750.0f, 308.0f,
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 1100.0f, 236.0f,
                                    input::MouseButton::right), registry, viewport);
     gui.handle_event(pointer_event(input::EventType::pointer_down, 500.0f, 420.0f), registry, viewport);
     require(gui.search_query().empty() && gui.category_filter() == "Visual",
@@ -373,7 +431,7 @@ void test_clickgui_interactions() {
     const auto* alpha = registry.find_module("alpha");
     require(alpha != nullptr && alpha->enabled, "module row toggle should update registry state");
 
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 1050.0f, 372.0f), registry, viewport);
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 1025.0f, 372.0f), registry, viewport);
     require(gui.screen() == ui::Screen::modules && gui.selected_module_id() == "alpha",
             "settings action should select the module in the right-hand settings pane");
 
@@ -454,7 +512,7 @@ void test_clickgui_interactions() {
     hidden_element.visible = false;
     hidden_element.default_visible = false;
     require(gui.hud_studio().register_element(hidden_element), "test HUD descriptor should register");
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 870.0f, 235.0f), registry, viewport);
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 700.0f, 235.0f), registry, viewport);
     require(gui.screen() == ui::Screen::hud_editor, "HUD Studio should be a separate top-level screen");
     canvas.labels.clear();
     gui.render(canvas, registry, {1280.0f, 720.0f, 0.75f}, 0.016f);
@@ -525,7 +583,7 @@ void test_context_menu_and_appearance_settings() {
     element.y = element.default_y = 0.2f;
     require(gui.hud_studio().register_element(element),
             "HUD Studio anchor test element should register");
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 870.0f, 235.0f), registry, viewport);
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 700.0f, 235.0f), registry, viewport);
     gui.handle_event(pointer_event(input::EventType::pointer_down, 1250.0f, 638.0f), registry, viewport);
     require(gui.hud_studio().selected_id() == "hud.test",
             "HUD Studio list should select an element before editing its anchor");
@@ -826,7 +884,7 @@ void test_standalone_harness_catalog() {
 
     gui.open();
     const aqua::ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
-    gui.handle_event(pointer_event(aqua::input::EventType::pointer_down, 870.0f, 235.0f),
+    gui.handle_event(pointer_event(aqua::input::EventType::pointer_down, 700.0f, 235.0f),
                      modules, viewport);
     gui.handle_event(pointer_event(aqua::input::EventType::pointer_down, 1450.0f, 638.0f),
                      modules, viewport);
@@ -978,6 +1036,7 @@ int main() {
         test_input_state_transitions();
         test_resource_catalog_and_fallbacks();
         test_new_module_icons_render();
+        test_profiles_tab();
         test_clickgui_interactions();
         test_context_menu_and_appearance_settings();
         test_hud_studio_geometry_and_reset();
