@@ -48,6 +48,7 @@ target_link_libraries(aqua_native_core PUBLIC aqua_runtime)
 
 add_library(aqua_clickgui STATIC
     Renderer/src/clickgui.cpp
+    Renderer/src/hud_widgets.cpp
     Renderer/src/hud_studio.cpp
     Renderer/src/material.cpp
     Renderer/src/resource_catalog.cpp

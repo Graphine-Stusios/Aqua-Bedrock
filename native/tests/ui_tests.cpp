@@ -1,6 +1,7 @@
 #include "aqua/clickgui.hpp"
 #include "aqua/emote_wheel.hpp"
 #include "aqua/hud_studio.hpp"
+#include "aqua/hud_widgets.hpp"
 #include "aqua/hud_module_registry.hpp"
 #include "aqua/input_state.hpp"
 #include "aqua/module_registry.hpp"
@@ -38,9 +39,10 @@ public:
         aqua::ui::Color color;
     };
 
-    void fill_rounded_rect(aqua::ui::Rect rect, aqua::ui::Color color, float) override {
+    void fill_rounded_rect(aqua::ui::Rect rect, aqua::ui::Color color, float radius) override {
         fills.push_back(rect);
         fill_colors.push_back(color);
+        fill_radii.push_back(radius);
     }
 
     void stroke_rounded_rect(aqua::ui::Rect rect, aqua::ui::Color color, float, float) override {
@@ -57,6 +59,7 @@ public:
         label_origins.push_back(origin);
         font_families.emplace_back(style.family);
         font_sizes.push_back(style.size);
+        text_colors.push_back(style.color);
     }
 
     aqua::ui::TextMetrics measure_text(std::string_view value,
@@ -108,6 +111,8 @@ public:
     std::vector<aqua::ui::Point> label_origins;
     std::vector<std::string> font_families;
     std::vector<float> font_sizes;
+    std::vector<aqua::ui::Color> text_colors;
+    std::vector<float> fill_radii;
     std::vector<ImageRequest> images;
     std::vector<std::filesystem::path> file_images;
     std::vector<aqua::ui::ResourceId> icons;
@@ -1387,6 +1392,47 @@ void test_theme_contrast_and_swatches() {
     }
 }
 
+void test_hud_widget_style() {
+    using namespace aqua;
+    ui::HudStudio studio;
+    ui::HudElement element;
+    element.id = "hud.test";
+    element.label = "Test HUD";
+    element.x = element.default_x = 0.1f;
+    element.y = element.default_y = 0.1f;
+    require(studio.register_element(element), "HUD style test element should register");
+    require(studio.set_preview_text("hud.test", "60 FPS", false),
+            "HUD style test element should have preview text");
+
+    ui::HudWidgetState state;
+    state.settings.set_boolean("hud.test", "background-enabled", true);
+    state.settings.set_color("hud.test", "color", {255, 255, 255, 255});
+    state.settings.set_color("hud.test", "background-color", ui::hud_widget_surface);
+
+    RecordingCanvas canvas;
+    ui::draw_hud_widget(canvas, studio, studio.elements().front(),
+                        ui::Viewport{800.0f, 600.0f, 1.0f}, state);
+    require(canvas.stroke_rects.empty(), "HUD widget panels should not draw outlines");
+    require(canvas.fills.size() == 1 && !canvas.fill_radii.empty() &&
+                std::abs(canvas.fill_radii.front() - ui::hud_widget_radius) < 0.01f,
+            "HUD widget background should use the shared corner radius");
+    require(canvas.labels.size() == 2 && canvas.labels[0] == "60 FPS" &&
+                canvas.labels[1] == "60 FPS",
+            "HUD text should be drawn once as a scrim and once as foreground");
+    require(canvas.text_colors.size() == 2 && canvas.text_colors[0].red == 0 &&
+                canvas.text_colors[0].alpha >= 128 && canvas.text_colors[1].red == 255,
+            "HUD text should use a dark readability scrim and high-contrast foreground");
+    require(canvas.fills.front().x <= canvas.label_origins[1].x - ui::hud_widget_padding_x + 0.01f &&
+                canvas.fills.front().y <= canvas.label_origins[1].y - ui::hud_widget_padding_y + 0.01f,
+            "HUD text should start after the shared padding");
+    require(std::all_of(canvas.font_sizes.begin(), canvas.font_sizes.end(),
+                        [](float size) { return size >= ui::ui_min_font_size - 0.01f; }),
+            "HUD text should use the readable minimum font size");
+    require(contrast_ratio({255, 255, 255, 255}, ui::hud_widget_surface) >= 4.5 &&
+                contrast_ratio(ui::hud_text_shadow, {255, 255, 255, 255}) >= 4.5,
+            "HUD scrim and text shadow should keep white text readable on any scene");
+}
+
 void test_readable_text_defaults() {
     require(aqua::ui::ui_min_font_size >= 12.0f &&
                 aqua::ui::ui_body_font_size > aqua::ui::ui_min_font_size,
@@ -1414,6 +1460,7 @@ int main() {
     try {
         test_registry_validation_and_reset();
         test_theme_contrast_and_swatches();
+        test_hud_widget_style();
         test_readable_text_defaults();
 
         test_input_state_transitions();

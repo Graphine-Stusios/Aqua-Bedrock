@@ -4,6 +4,7 @@
 #include "overlay_runtime.hpp"
 
 #include "aqua/win32_renderer.hpp"
+#include "aqua/hud_widgets.hpp"
 #include "aqua/input_state.hpp"
 #include "aqua/emote_wheel.hpp"
 #include "aqua/present_telemetry_ipc.hpp"
@@ -31,6 +32,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -1308,315 +1310,28 @@ private:
         return false;
     }
 
-    bool module_bool_setting(std::string_view module_id, std::string_view setting_id,
-                             bool fallback) const noexcept {
-        const auto* descriptor = setting(module_id, setting_id);
-        if (descriptor == nullptr) return fallback;
-        const auto* value = std::get_if<bool>(&descriptor->value);
-        return value == nullptr ? fallback : *value;
-    }
-
-    aqua::ui::Color module_color(std::string_view module_id) const noexcept {
-        const auto* descriptor = setting(module_id, "color");
-        if (descriptor == nullptr) return {255, 255, 255, 255};
-        const auto* value = std::get_if<aqua::modules::ColorValue>(&descriptor->value);
-        if (value == nullptr) return {255, 255, 255, 255};
-        return {value->red, value->green, value->blue, value->alpha};
-    }
-
-    aqua::ui::Color module_background_color(std::string_view module_id) const noexcept {
-        const auto* descriptor = setting(module_id, "background-color");
-        if (descriptor == nullptr) return {0, 0, 0, 140};
-        const auto* value = std::get_if<aqua::modules::ColorValue>(&descriptor->value);
-        if (value == nullptr) return {0, 0, 0, 140};
-        return {value->red, value->green, value->blue, value->alpha};
-    }
-
     void draw_hud(aqua::ui::Viewport viewport) {
-        const aqua::ui::HudBounds screen{0.0f, 0.0f, viewport.width, viewport.height};
-        for (const auto& element : gui_.hud_studio().elements()) {
-            if (!element.enabled || !element.visible) continue;
-            constexpr float font_size = aqua::ui::ui_body_font_size;
-            const float widget_scale = std::max(element.scale, 0.25f);
-            const float opacity = std::clamp(element.opacity, 0.0f, 1.0f);
-            const bool bg_enabled = module_bool_setting(element.id, "background-enabled", true);
-            auto widget_color = module_color(element.id);
-            widget_color.alpha = static_cast<std::uint8_t>(
-                static_cast<float>(widget_color.alpha) * opacity);
-            auto background_color = module_background_color(element.id);
-            background_color.alpha = static_cast<std::uint8_t>(
-                static_cast<float>(background_color.alpha) * opacity);
+        aqua::ui::HudWidgetTelemetry hud_telemetry;
+        hud_telemetry.keys_down = telemetry_.keys_down;
+        hud_telemetry.left_cps = telemetry_.left_cps;
+        hud_telemetry.right_cps = telemetry_.right_cps;
+        hud_telemetry.left_mouse_down = telemetry_.left_mouse_down;
+        hud_telemetry.right_mouse_down = telemetry_.right_mouse_down;
 
-            if (element.id == "hud.keystrokes") {
-                const bool show_mouse = module_bool_setting(element.id, "show-mouse", true);
-                const bool show_cps = module_bool_setting(element.id, "show-cps", true);
-                const bool show_space = module_bool_setting(element.id, "show-space", true);
-                const float cap = 32.0f;
-                const float gap = 4.0f;
-                const float pad = 4.0f;
-                const float grid_w = 3.0f * cap + 2.0f * gap;
-                const float mouse_h = cap * 0.9f;
-                const float space_h = cap * 0.78f;
-                float grid_h = 2.0f * cap + gap;
-                if (show_mouse) grid_h += gap + mouse_h;
-                if (show_space) grid_h += gap + space_h;
-                if (!gui_.hud_studio().set_content_size(
-                        element.id, grid_w + 2.0f * pad, grid_h + 2.0f * pad,
-                        viewport.width, viewport.height)) {
-                    continue;
-                }
-                const auto bounds = aqua::ui::HudStudio::element_bounds(element, screen);
-                const aqua::ui::Rect rect{bounds.x, bounds.y, bounds.width, bounds.height};
-                if (bg_enabled) {
-                    renderer_.fill_rounded_rect(rect, background_color, 6.0f * widget_scale);
-                }
-
-                const float s_cap = cap * widget_scale;
-                const float s_gap = gap * widget_scale;
-                const float left = rect.x + pad * widget_scale;
-                float cursor_y = rect.y + pad * widget_scale;
-
-                const auto draw_cap = [&](float x, float y, float w, float h,
-                                          std::string_view label, std::string_view sublabel,
-                                          bool pressed) {
-                    const aqua::ui::Color cap_bg = pressed
-                        ? aqua::ui::Color{255, 255, 255, static_cast<std::uint8_t>(255.0f * opacity)}
-                        : aqua::ui::Color{0, 0, 0, static_cast<std::uint8_t>(
-                              (bg_enabled ? 150.0f : 110.0f) * opacity)};
-                    const aqua::ui::Color cap_fg = pressed
-                        ? aqua::ui::Color{0, 0, 0, static_cast<std::uint8_t>(255.0f * opacity)}
-                        : widget_color;
-                    renderer_.fill_rounded_rect({x, y, w, h}, cap_bg, 6.0f * widget_scale);
-                    const aqua::ui::TextStyle style{
-                        std::max(sublabel.empty() ? 11.5f : 10.5f,
-                                 aqua::ui::ui_min_font_size) * widget_scale,
-                        cap_fg,
-                        aqua::ui::TextWeight::semibold,
-                        aqua::ui::ui_font_family
-                    };
-                    const auto m = renderer_.measure_text(label, style);
-                    if (sublabel.empty()) {
-                        renderer_.draw_text(
-                            {x + (w - m.width) * 0.5f, y + (h - m.height) * 0.5f},
-                            label, style);
-                    } else {
-                        const aqua::ui::TextStyle sub_style{
-                            aqua::ui::ui_min_font_size * widget_scale,
-                            cap_fg,
-                            aqua::ui::TextWeight::regular,
-                            aqua::ui::ui_font_family
-                        };
-                        const auto sm = renderer_.measure_text(sublabel, sub_style);
-                        const float total_h = m.height + sm.height;
-                        const float start_y = y + (h - total_h) * 0.5f;
-                        renderer_.draw_text({x + (w - m.width) * 0.5f, start_y}, label, style);
-                        renderer_.draw_text({x + (w - sm.width) * 0.5f, start_y + m.height},
-                                            sublabel, sub_style);
-                    }
-                };
-
-                draw_cap(left + s_cap + s_gap, cursor_y, s_cap, s_cap,
-                         "W", {}, telemetry_.keys_down[0x57]);
-                cursor_y += s_cap + s_gap;
-                draw_cap(left, cursor_y, s_cap, s_cap, "A", {}, telemetry_.keys_down[0x41]);
-                draw_cap(left + s_cap + s_gap, cursor_y, s_cap, s_cap, "S", {}, telemetry_.keys_down[0x53]);
-                draw_cap(left + 2.0f * (s_cap + s_gap), cursor_y, s_cap, s_cap, "D", {}, telemetry_.keys_down[0x44]);
-                cursor_y += s_cap + s_gap;
-
-                if (show_mouse) {
-                    const float s_mouse_h = mouse_h * widget_scale;
-                    const float m_w = (grid_w * widget_scale - s_gap) * 0.5f;
-                    const std::string l_cps = show_cps ? (std::to_string(telemetry_.left_cps) + " CPS") : std::string{};
-                    const std::string r_cps = show_cps ? (std::to_string(telemetry_.right_cps) + " CPS") : std::string{};
-                    draw_cap(left, cursor_y, m_w, s_mouse_h, "LMB", l_cps, telemetry_.left_mouse_down);
-                    draw_cap(left + m_w + s_gap, cursor_y, m_w, s_mouse_h, "RMB", r_cps, telemetry_.right_mouse_down);
-                    cursor_y += s_mouse_h + s_gap;
-                }
-                if (show_space) {
-                    const float s_space_h = space_h * widget_scale;
-                    draw_cap(left, cursor_y, grid_w * widget_scale, s_space_h,
-                             "SPACE", {}, telemetry_.keys_down[0x20]);
-                }
-                continue;
+        float screenshot_alpha = 0.0f;
+        if (screenshot_taken_) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                Clock::now() - last_screenshot_time_);
+            if (elapsed.count() < 2000) {
+                screenshot_alpha = std::max(0.0f, 1.0f - static_cast<float>(elapsed.count()) / 2000.0f);
+            } else {
+                screenshot_taken_ = false;
             }
-
-            // --- Custom Crosshair ---
-            if (element.id == "hud.crosshair") {
-                const auto* shape_setting = setting(element.id, "shape");
-                const std::string shape = (shape_setting && std::holds_alternative<std::string>(shape_setting->value))
-                    ? std::get<std::string>(shape_setting->value) : "cross";
-                const auto* size_setting = setting(element.id, "crosshair-size");
-                const float ch_size = (size_setting && std::holds_alternative<double>(size_setting->value))
-                    ? static_cast<float>(std::get<double>(size_setting->value)) : 12.0f;
-                const auto* gap_setting = setting(element.id, "gap");
-                const float ch_gap = (gap_setting && std::holds_alternative<double>(gap_setting->value))
-                    ? static_cast<float>(std::get<double>(gap_setting->value)) : 3.0f;
-                const auto* thick_setting = setting(element.id, "thickness");
-                const float ch_thick = (thick_setting && std::holds_alternative<double>(thick_setting->value))
-                    ? static_cast<float>(std::get<double>(thick_setting->value)) : 2.0f;
-                const bool outline = module_bool_setting(element.id, "outline-enabled", true);
-                const auto* outline_color_setting = setting(element.id, "outline-color");
-                aqua::ui::Color outline_color{0, 0, 0, 200};
-                if (outline_color_setting) {
-                    const auto* cv = std::get_if<aqua::modules::ColorValue>(&outline_color_setting->value);
-                    if (cv) outline_color = {cv->red, cv->green, cv->blue, static_cast<std::uint8_t>(static_cast<float>(cv->alpha) * opacity)};
-                }
-                const auto* outline_thick_setting = setting(element.id, "outline-thickness");
-                const float outline_thick = (outline_thick_setting && std::holds_alternative<double>(outline_thick_setting->value))
-                    ? static_cast<float>(std::get<double>(outline_thick_setting->value)) : 1.0f;
-
-                const float cx = viewport.width * 0.5f;
-                const float cy = viewport.height * 0.5f;
-                const float s = ch_size * widget_scale;
-                const float g = ch_gap * widget_scale;
-                const float t = ch_thick * widget_scale;
-                const float ot = outline_thick * widget_scale;
-
-                if (shape == "dot") {
-                    const float dot_r = s * 0.5f;
-                    if (outline) {
-                        renderer_.fill_rounded_rect(
-                            {cx - dot_r - ot, cy - dot_r - ot, (dot_r + ot) * 2.0f, (dot_r + ot) * 2.0f},
-                            outline_color, dot_r + ot);
-                    }
-                    renderer_.fill_rounded_rect(
-                        {cx - dot_r, cy - dot_r, dot_r * 2.0f, dot_r * 2.0f},
-                        widget_color, dot_r);
-                } else if (shape == "circle") {
-                    if (outline) {
-                        renderer_.stroke_rounded_rect(
-                            {cx - s - ot * 0.5f, cy - s - ot * 0.5f, (s + ot * 0.5f) * 2.0f, (s + ot * 0.5f) * 2.0f},
-                            outline_color, s + ot * 0.5f, t + ot);
-                    }
-                    renderer_.stroke_rounded_rect(
-                        {cx - s, cy - s, s * 2.0f, s * 2.0f},
-                        widget_color, s, t);
-                } else { // cross
-                    const auto draw_line = [&](float x1, float y1, float x2, float y2, aqua::ui::Color color, float thickness) {
-                        renderer_.line({x1, y1}, {x2, y2}, color, thickness);
-                    };
-                    // Outline pass
-                    if (outline) {
-                        const float total_t = t + ot * 2.0f;
-                        draw_line(cx - s, cy, cx - g, cy, outline_color, total_t);
-                        draw_line(cx + g, cy, cx + s, cy, outline_color, total_t);
-                        draw_line(cx, cy - s, cx, cy - g, outline_color, total_t);
-                        draw_line(cx, cy + g, cx, cy + s, outline_color, total_t);
-                    }
-                    // Main crosshair
-                    draw_line(cx - s, cy, cx - g, cy, widget_color, t);
-                    draw_line(cx + g, cy, cx + s, cy, widget_color, t);
-                    draw_line(cx, cy - s, cx, cy - g, widget_color, t);
-                    draw_line(cx, cy + g, cx, cy + s, widget_color, t);
-                }
-                continue;
-            }
-
-            // --- Screenshot (flash indicator) ---
-            if (element.id == "hud.screenshot") {
-                // Show a brief "SCREENSHOT SAVED" text for 2 seconds
-                if (screenshot_taken_) {
-                    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        Clock::now() - last_screenshot_time_);
-                    if (elapsed.count() < 2000) {
-                        const float alpha_fade = std::max(0.0f, 1.0f - static_cast<float>(elapsed.count()) / 2000.0f);
-                        aqua::ui::Color flash_color = widget_color;
-                        flash_color.alpha = static_cast<std::uint8_t>(255.0f * alpha_fade * opacity);
-                        aqua::ui::TextStyle flash_style{
-                            13.0f * widget_scale, flash_color,
-                            aqua::ui::TextWeight::semibold, aqua::ui::ui_font_family
-                        };
-                        const auto bounds = aqua::ui::HudStudio::element_bounds(element, screen);
-                        renderer_.draw_text({bounds.x + 8.0f, bounds.y + 6.0f},
-                                            "SCREENSHOT SAVED", flash_style);
-                    } else {
-                        screenshot_taken_ = false;
-                    }
-                }
-                continue;
-            }
-
-            // --- Custom Text / Image Label ---
-            if (element.id == "hud.custom_label") {
-                const auto* img_setting = setting(element.id, "image-path");
-                const std::string img_path_str = (img_setting && std::holds_alternative<std::string>(img_setting->value))
-                    ? std::get<std::string>(img_setting->value) : std::string{};
-                if (!img_path_str.empty()) {
-                    const std::filesystem::path img_path(img_path_str);
-                    const auto* txt_setting = setting(element.id, "text");
-                    const std::string txt_str = (txt_setting && std::holds_alternative<std::string>(txt_setting->value))
-                        ? std::get<std::string>(txt_setting->value) : std::string{};
-                    const float img_size = 40.0f;
-                    aqua::ui::TextStyle text_style{
-                        font_size, widget_color, aqua::ui::TextWeight::semibold, aqua::ui::ui_font_family
-                    };
-                    const auto metrics = txt_str.empty()
-                        ? aqua::ui::TextMetrics{} : renderer_.measure_text(txt_str, text_style);
-                    const float content_w = img_size + (txt_str.empty() ? 0.0f : 8.0f + metrics.width);
-                    const float content_h = std::max(img_size, metrics.height);
-                    const float base_w = content_w + 2.0f * element.padding_x;
-                    const float base_h = content_h + 2.0f * element.padding_y;
-                    if (!gui_.hud_studio().set_content_size(element.id, base_w, base_h,
-                                                             viewport.width, viewport.height)) {
-                        continue;
-                    }
-                    const auto bounds = aqua::ui::HudStudio::element_bounds(element, screen);
-                    const aqua::ui::Rect rect{bounds.x, bounds.y, bounds.width, bounds.height};
-                    if (bg_enabled) {
-                        renderer_.fill_rounded_rect(rect, background_color, 6.0f * widget_scale);
-                    }
-                    const float pad_x = element.padding_x * widget_scale;
-                    const float pad_y = element.padding_y * widget_scale;
-                    const float s_img = img_size * widget_scale;
-                    renderer_.draw_image_file(
-                        img_path,
-                        {rect.x + pad_x, rect.y + (rect.height - s_img) * 0.5f, s_img, s_img},
-                        aqua::ui::ImageFit::contain, opacity);
-                    if (!txt_str.empty()) {
-                        text_style.size *= widget_scale;
-                        renderer_.draw_text(
-                            {rect.x + pad_x + s_img + 8.0f * widget_scale,
-                             rect.y + (rect.height - metrics.height * widget_scale) * 0.5f},
-                            txt_str, text_style);
-                    }
-                    continue;
-                }
-            }
-
-            if (element.preview_text.empty()) continue;
-
-            aqua::ui::TextStyle text_style{
-                font_size,
-                {},
-                aqua::ui::TextWeight::semibold,
-                aqua::ui::ui_font_family,
-                std::max(1.0f, viewport.width / widget_scale - 2.0f * element.padding_x),
-                std::max(1.0f, viewport.height / widget_scale - 2.0f * element.padding_y),
-                true
-            };
-            const auto metrics = renderer_.measure_text(element.preview_text, text_style);
-            if (metrics.width <= 0.0f || metrics.height <= 0.0f) continue;
-            const float base_width = metrics.width + 2.0f * element.padding_x;
-            const float base_height = metrics.height + 2.0f * element.padding_y;
-            if (!gui_.hud_studio().set_content_size(element.id, base_width, base_height,
-                                                     viewport.width, viewport.height)) continue;
-            const auto bounds = aqua::ui::HudStudio::element_bounds(element, screen);
-            const aqua::ui::Rect rect{bounds.x, bounds.y, bounds.width, bounds.height};
-            if (bg_enabled) {
-                renderer_.fill_rounded_rect(rect, background_color, 6.0f * widget_scale);
-            }
-            renderer_.push_clip(rect);
-            text_style.size *= widget_scale;
-            text_style.max_width *= widget_scale;
-            text_style.max_height *= widget_scale;
-            text_style.color = widget_color;
-            const float baseline_y = rect.y + element.padding_y * widget_scale +
-                metrics.baseline * widget_scale;
-            renderer_.draw_text({rect.x + element.padding_x * widget_scale,
-                                 baseline_y - metrics.baseline * widget_scale},
-                                element.preview_text, text_style);
-            renderer_.pop_clip();
         }
+
+        const auto state = aqua::ui::make_hud_widget_state(
+            modules_, hud_telemetry, screenshot_alpha);
+        aqua::ui::draw_hud_widgets(renderer_, gui_.hud_studio(), viewport, state);
     }
 
     void recover_renderer() {
