@@ -425,6 +425,7 @@ void test_config_round_trip_and_transactionality() {
 void test_rickroll_interface_toggle_requests_browser_open() {
     aqua::modules::ModuleRegistry modules;
     aqua::ui::ClickGui gui;
+    gui.set_ui_scale(1.0f); // hard-coded click coordinates below use the unit-scale layout
     gui.open();
     const aqua::ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
     const auto click = [&gui, &modules, viewport](float x, float y) {

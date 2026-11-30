@@ -40,6 +40,14 @@ enum class TextWeight {
 
 inline constexpr std::string_view ui_font_family = "Inter";
 
+// Text smaller than this is hard to read at 1280x720 and 1920x1080. Every
+// ClickGui text request is raised to at least this size (scaled with the UI).
+inline constexpr float ui_min_font_size = 12.5f;
+// Body text used by HUD widgets and menu copy.
+inline constexpr float ui_body_font_size = 14.0f;
+// Slightly larger default so the menu and widgets are readable without zoom.
+inline constexpr float ui_default_scale = 1.1f;
+
 struct TextStyle {
     float size{};
     Color color{};
@@ -289,7 +297,7 @@ private:
     bool animations_enabled_{true};
     bool system_reduced_motion_{};
     bool vsync_enabled_{true};
-    float ui_scale_{1.0f};
+    float ui_scale_{ui_default_scale};
     std::uint32_t frame_limit_{};
     std::uint32_t gui_toggle_key_{0xA1};
     std::uint32_t emote_wheel_key_{'U'};

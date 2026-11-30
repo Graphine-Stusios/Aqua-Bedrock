@@ -300,6 +300,53 @@ Color from_color_value(const modules::ColorValue& value) noexcept {
     return {value.red, value.green, value.blue, value.alpha};
 }
 
+// Raises small labels without changing any layout, input, or settings code.
+// The same adjustment is used for measuring so wrapped text gets enough room.
+class ReadableTextCanvas final : public Canvas {
+public:
+    ReadableTextCanvas(Canvas& target, float scale) noexcept
+        : target_(target), minimum_(ui_min_font_size * scale) {}
+
+    void fill_rounded_rect(Rect rect, Color color, float radius) override {
+        target_.fill_rounded_rect(rect, color, radius);
+    }
+    void stroke_rounded_rect(Rect rect, Color color, float radius, float thickness) override {
+        target_.stroke_rounded_rect(rect, color, radius, thickness);
+    }
+    void line(Point from, Point to, Color color, float thickness) override {
+        target_.line(from, to, color, thickness);
+    }
+    void draw_text(Point origin, std::string_view value, const TextStyle& style) override {
+        TextStyle readable = style;
+        readable.size = std::max(style.size, minimum_);
+        target_.draw_text(origin, value, readable);
+    }
+    TextMetrics measure_text(std::string_view value, const TextStyle& style) override {
+        TextStyle readable = style;
+        readable.size = std::max(style.size, minimum_);
+        return target_.measure_text(value, readable);
+    }
+    bool draw_image(ResourceId id, Rect destination, ImageFit fit, float opacity) override {
+        return target_.draw_image(id, destination, fit, opacity);
+    }
+    bool draw_image_file(const std::filesystem::path& path, Rect destination,
+                         ImageFit fit, float opacity) override {
+        return target_.draw_image_file(path, destination, fit, opacity);
+    }
+    bool draw_icon(ResourceId id, Rect destination, Color tint) override {
+        return target_.draw_icon(id, destination, tint);
+    }
+    void draw_frost_backdrop(Rect rect, float radius, float opacity) override {
+        target_.draw_frost_backdrop(rect, radius, opacity);
+    }
+    void push_clip(Rect rect) override { target_.push_clip(rect); }
+    void pop_clip() override { target_.pop_clip(); }
+
+private:
+    Canvas& target_;
+    float minimum_;
+};
+
 constexpr std::array<modules::ColorValue, 8> color_choices{{
     {255, 255, 255, 255}, {43, 118, 251, 255}, {255, 89, 89, 255}, {255, 184, 77, 255},
     {255, 221, 77, 255}, {90, 205, 120, 255}, {160, 115, 255, 255}, {20, 20, 23, 255}
@@ -1413,7 +1460,7 @@ Color ClickGui::with_alpha(Color color, float opacity) noexcept {
     return color;
 }
 
-void ClickGui::render(Canvas& canvas, const modules::ModuleRegistry& registry, Viewport viewport,
+void ClickGui::render(Canvas& target_canvas, const modules::ModuleRegistry& registry, Viewport viewport,
                       float delta_seconds) {
     if (!std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
         viewport.width <= 0.0f || viewport.height <= 0.0f) return;
@@ -1467,6 +1514,7 @@ void ClickGui::render(Canvas& canvas, const modules::ModuleRegistry& registry, V
     }
 
     const auto layout = make_layout(viewport);
+    ReadableTextCanvas canvas(target_canvas, layout.scale);
     std::string_view target_hovered_module;
     if (screen_ == Screen::modules && contains(layout.module_list, pointer_x_, pointer_y_)) {
         const auto list = make_module_grid(layout.module_list, layout.scale);
@@ -2299,9 +2347,9 @@ void ClickGui::draw_hud_editor(Canvas& canvas, const modules::ModuleRegistry& re
         const bool icon_drawn = i != 1 && canvas.draw_icon(
             button_icon, {button.x + 9.0f * scale, button.y + 8.0f * scale,
                           17.0f * scale, 17.0f * scale},
-            selected || i == 0 ? ink : with_alpha(theme_.disabled, open_progress_));
+            selected || i == 0 ? ink : with_alpha(theme_.muted, open_progress_));
         canvas.text({button.x + (icon_drawn ? 32.0f : 9.0f) * scale, button.y + 10.0f * scale}, labels[i],
-                    11.0f * scale, selected || i == 0 ? ink : with_alpha(theme_.disabled, open_progress_),
+                    11.0f * scale, selected || i == 0 ? ink : with_alpha(theme_.muted, open_progress_),
                     TextWeight::regular);
     }
 

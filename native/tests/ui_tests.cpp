@@ -56,6 +56,7 @@ public:
         labels.emplace_back(value);
         label_origins.push_back(origin);
         font_families.emplace_back(style.family);
+        font_sizes.push_back(style.size);
     }
 
     aqua::ui::TextMetrics measure_text(std::string_view value,
@@ -106,6 +107,7 @@ public:
     std::vector<std::string> labels;
     std::vector<aqua::ui::Point> label_origins;
     std::vector<std::string> font_families;
+    std::vector<float> font_sizes;
     std::vector<ImageRequest> images;
     std::vector<std::filesystem::path> file_images;
     std::vector<aqua::ui::ResourceId> icons;
@@ -446,6 +448,7 @@ void test_not_implemented_modules_hidden() {
 
     ui::ClickGui gui;
     gui.set_animations_enabled(false);
+    gui.set_ui_scale(1.0f); // geometry assertions below use the unit-scale layout
     gui.open();
     const ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
     RecordingCanvas canvas;
@@ -510,6 +513,7 @@ void test_profiles_tab() {
     using namespace aqua;
     modules::ModuleRegistry registry;
     ui::ClickGui gui;
+    gui.set_ui_scale(1.0f); // hard-coded navigation coordinates below use the unit-scale layout
     gui.set_available_profiles({"Default"});
     gui.open();
     const ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
@@ -557,6 +561,7 @@ void test_clickgui_interactions() {
             "second test module registration failed");
 
     ui::ClickGui gui;
+    gui.set_ui_scale(1.0f); // coordinate assertions below use the unit-scale layout
     gui.open();
     const ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
     RecordingCanvas canvas;
@@ -711,6 +716,7 @@ void test_clickgui_animations() {
             "animation test module should register");
 
     ui::ClickGui gui;
+    gui.set_ui_scale(1.0f); // geometry assertions below use the unit-scale layout
     gui.open();
     const ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
     RecordingCanvas canvas;
@@ -787,6 +793,7 @@ void test_clickgui_animations() {
                 modules::RegistryError::none,
             "reduced-motion test module should register");
     ui::ClickGui reduced_motion_gui;
+    reduced_motion_gui.set_ui_scale(1.0f); // geometry assertions below use the unit-scale layout
     reduced_motion_gui.set_animations_enabled(false);
     require(!reduced_motion_gui.animations_active(),
             "the interface animation switch should disable UI animation");
@@ -856,6 +863,7 @@ void test_context_menu_and_appearance_settings() {
             "context-menu test module should register");
 
     ui::ClickGui gui;
+    gui.set_ui_scale(1.0f); // geometry assertions below use the unit-scale layout
     gui.open();
     const ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
     gui.handle_event(pointer_event(input::EventType::pointer_down, 700.0f, 392.0f,
@@ -1036,6 +1044,7 @@ void test_module_settings_scroll() {
             "scroll test module should register");
 
     ui::ClickGui gui;
+    gui.set_ui_scale(1.0f); // geometry assertions below use the unit-scale layout
     gui.open();
     const ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
     RecordingCanvas canvas;
@@ -1130,6 +1139,7 @@ void test_standalone_harness_catalog() {
     aqua::modules::ModuleRegistry modules;
     aqua::modules::HudModuleRegistry hud_modules;
     aqua::ui::ClickGui gui;
+    gui.set_ui_scale(1.0f); // hard-coded editor coordinates below use the unit-scale layout
     auto& layout = gui.hud_studio();
     std::string error;
     require(aqua::harness::register_harness_modules(modules, hud_modules, layout, error),
@@ -1340,9 +1350,33 @@ void test_emote_wheel_selection_and_unavailable_trigger() {
 
 }
 
+void test_readable_text_defaults() {
+    require(aqua::ui::ui_min_font_size >= 12.0f &&
+                aqua::ui::ui_body_font_size > aqua::ui::ui_min_font_size,
+            "readable font sizes should be the default");
+    aqua::ui::ClickGui gui;
+    require(std::abs(gui.ui_scale() - aqua::ui::ui_default_scale) < 0.001f &&
+                aqua::ui::ui_default_scale > 1.0f && aqua::ui::ui_default_scale <= 1.35f,
+            "default UI scale should be larger than unity and within the valid range");
+
+    aqua::modules::ModuleRegistry registry;
+    for (const auto viewport : {aqua::ui::Viewport{1280.0f, 720.0f, 1.0f},
+                                aqua::ui::Viewport{1920.0f, 1080.0f, 1.0f}}) {
+        RecordingCanvas canvas;
+        gui.open();
+        gui.render(canvas, registry, viewport, 0.016f);
+        require(!canvas.font_sizes.empty(), "the menu should draw text");
+        require(*std::min_element(canvas.font_sizes.begin(), canvas.font_sizes.end()) >=
+                    aqua::ui::ui_min_font_size - 0.01f,
+                "no menu text should render below the readable minimum");
+    }
+    gui.close();
+}
+
 int main() {
     try {
         test_registry_validation_and_reset();
+        test_readable_text_defaults();
 
         test_input_state_transitions();
         test_resource_catalog_and_fallbacks();

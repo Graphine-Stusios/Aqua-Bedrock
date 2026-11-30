@@ -1350,7 +1350,7 @@ private:
         const aqua::ui::HudBounds screen{0.0f, 0.0f, viewport.width, viewport.height};
         for (const auto& element : gui_.hud_studio().elements()) {
             if (!element.enabled || !element.visible) continue;
-            constexpr float font_size = 13.0f;
+            constexpr float font_size = aqua::ui::ui_body_font_size;
             const float widget_scale = std::max(element.scale, 0.25f);
             const float opacity = std::clamp(element.opacity, 0.0f, 1.0f);
             const bool bg_enabled = module_bool_setting(element.id, "background-enabled", true);
@@ -1402,7 +1402,8 @@ private:
                         : widget_color;
                     renderer_.fill_rounded_rect({x, y, w, h}, cap_bg, 6.0f * widget_scale);
                     const aqua::ui::TextStyle style{
-                        (sublabel.empty() ? 11.5f : 10.5f) * widget_scale,
+                        std::max(sublabel.empty() ? 11.5f : 10.5f,
+                                 aqua::ui::ui_min_font_size) * widget_scale,
                         cap_fg,
                         aqua::ui::TextWeight::semibold,
                         aqua::ui::ui_font_family
@@ -1414,7 +1415,7 @@ private:
                             label, style);
                     } else {
                         const aqua::ui::TextStyle sub_style{
-                            8.5f * widget_scale,
+                            aqua::ui::ui_min_font_size * widget_scale,
                             cap_fg,
                             aqua::ui::TextWeight::regular,
                             aqua::ui::ui_font_family
