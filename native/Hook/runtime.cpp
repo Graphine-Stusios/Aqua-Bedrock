@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <cwchar>
 
 namespace aqua::hook {
@@ -184,9 +185,136 @@ ui::Viewport Runtime::viewport_locked(float width_px, float height_px) const noe
     return {width_px / scale, height_px / scale, 1.0f};
 }
 
-void Runtime::dispatch_locked(const input::Event& event, float width_px, float height_px) {
-    if (!gui_.target_visible()) return;
-    gui_.handle_event(event, modules_, viewport_locked(width_px, height_px));
+bool Runtime::dispatch_locked(const input::Event& event, float width_px, float height_px) {
+    if (!gui_.target_visible()) return false;
+    return gui_.handle_event(event, modules_, viewport_locked(width_px, height_px));
+}
+
+bool Runtime::capture_gui_pointer_locked(float x, float y, float width_px, float height_px) const noexcept {
+    return gui_.captures_pointer(x, y, viewport_locked(width_px, height_px));
+}
+
+int Runtime::radial_selection_locked(float x, float y, float width_px, float height_px) const noexcept {
+    const float cx = width_px * 0.5f;
+    const float cy = height_px * 0.5f;
+    const float dx = x - cx;
+    const float dy = y - cy;
+    const float radius = std::min(width_px, height_px) * 0.30f;
+    const float distance = std::sqrt(dx * dx + dy * dy);
+    if (distance < radius * 0.34f || distance > radius * 1.55f) return -1;
+    float angle = std::atan2(dy, dx);
+    if (angle < -std::numbers::pi_v<float> / 2.0f) angle += 2.0f * std::numbers::pi_v<float>;
+    const std::array<float, 3> centers{
+        -std::numbers::pi_v<float> / 2.0f,
+        std::numbers::pi_v<float> / 6.0f,
+        5.0f * std::numbers::pi_v<float> / 6.0f
+    };
+    int selected = 0;
+    float closest = std::numeric_limits<float>::max();
+    for (int index = 0; index < static_cast<int>(centers.size()); ++index) {
+        float difference = std::abs(angle - centers[static_cast<std::size_t>(index)]);
+        difference = std::min(difference, 2.0f * std::numbers::pi_v<float> - difference);
+        if (difference < closest) {
+            closest = difference;
+            selected = index;
+        }
+    }
+    return selected;
+}
+
+void Runtime::open_radial_locked() {
+    if (radial_open_) return;
+    radial_open_ = true;
+    radial_closing_ = false;
+    radial_selection_ = -1;
+    radial_progress_ = 0.0f;
+    gui_open_.store(true);
+    ClipCursor(nullptr);
+    for (int i = 0; i < 32; ++i) {
+        const int count = ShowCursor(TRUE);
+        ++cursor_show_balance_;
+        if (count >= 0) break;
+    }
+    left_clicks_.clear();
+    right_clicks_.clear();
+}
+
+void Runtime::finish_radial_locked(bool commit) {
+    radial_open_ = false;
+    radial_closing_ = gui_.animations_active() && radial_progress_ > 0.02f;
+    if (commit && radial_selection_ >= 0) {
+        const auto screen = radial_selection_ == 0 ? ui::Screen::settings
+            : radial_selection_ == 1 ? ui::Screen::modules : ui::Screen::hud_editor;
+        gui_.set_screen(screen);
+        gui_.open();
+        gui_open_.store(true);
+    } else {
+        gui_open_.store(false);
+        while (cursor_show_balance_ > 0) {
+            ShowCursor(FALSE);
+            --cursor_show_balance_;
+        }
+    }
+    radial_selection_ = -1;
+}
+
+void Runtime::render_radial_locked(ui::Viewport viewport, float delta, bool animations_enabled) {
+    if ((!radial_open_ && !radial_closing_) || viewport.width <= 0.0f || viewport.height <= 0.0f) return;
+    if (animations_enabled) {
+        const float blend = 1.0f - std::exp(-18.0f * std::clamp(delta, 0.0f, 0.1f));
+        if (radial_open_) radial_progress_ += (1.0f - radial_progress_) * blend;
+        else radial_progress_ += (0.0f - radial_progress_) * blend;
+    } else {
+        radial_progress_ = radial_open_ ? 1.0f : 0.0f;
+    }
+    if (radial_closing_ && radial_progress_ < 0.02f) {
+        radial_closing_ = false;
+        return;
+    }
+    const float center_x = viewport.width * 0.5f;
+    const float center_y = viewport.height * 0.5f;
+    const float radius = std::min(viewport.width, viewport.height) * 0.30f;
+    const float card_width = std::clamp(radius * 0.86f, 112.0f, 176.0f);
+    const float card_height = std::clamp(radius * 0.34f, 44.0f, 64.0f);
+    const std::array<float, 3> angles{
+        -std::numbers::pi_v<float> / 2.0f,
+        std::numbers::pi_v<float> / 6.0f,
+        5.0f * std::numbers::pi_v<float> / 6.0f
+    };
+    const std::array<std::string_view, 3> labels{"Settings", "Modules", "Edit Mode"};
+    const ui::Color glass{13, 20, 30, 210};
+    const ui::Color edge{150, 186, 205, 150};
+    for (int index = 0; index < 3; ++index) {
+        const auto i = static_cast<std::size_t>(index);
+        const float x = center_x + std::cos(angles[i]) * radius * radial_progress_ - card_width * 0.5f;
+        const float y = center_y + std::sin(angles[i]) * radius * radial_progress_ - card_height * 0.5f;
+        const ui::Rect card{x, y, card_width, card_height};
+        if (radial_selection_ == index) {
+            canvas_.draw_frost_backdrop(card, 14.0f, 1.0f);
+            canvas_.fill_rounded_rect(card, {59, 119, 143, 222}, 14.0f);
+            canvas_.stroke_rounded_rect(card, {178, 218, 232, 225}, 14.0f, 1.5f);
+        } else {
+            canvas_.draw_frost_backdrop(card, 14.0f, 0.92f);
+            canvas_.fill_rounded_rect(card, glass, 14.0f);
+            canvas_.stroke_rounded_rect(card, edge, 14.0f, 1.0f);
+        }
+        const auto metrics = canvas_.measure_text(labels[i],
+            {15.0f, {245, 248, 250, 255}, ui::TextWeight::semibold});
+        canvas_.draw_text({x + (card_width - metrics.width) * 0.5f,
+                           y + (card_height - metrics.height) * 0.5f},
+                          labels[i], {15.0f, {245, 248, 250, 255}, ui::TextWeight::semibold});
+    }
+    constexpr int segments = 72;
+    const ui::Color ring{130, 165, 184, 118};
+    for (int index = 0; index < segments; ++index) {
+        const float a = static_cast<float>(index) * 2.0f * std::numbers::pi_v<float> / segments;
+        const float b = static_cast<float>(index + 1) * 2.0f * std::numbers::pi_v<float> / segments;
+        canvas_.line({center_x + std::cos(a) * radius * 0.58f,
+                      center_y + std::sin(a) * radius * 0.58f},
+                     {center_x + std::cos(b) * radius * 0.58f,
+                      center_y + std::sin(b) * radius * 0.58f}, ring, 1.0f);
+    }
+    (void)animations_enabled;
 }
 
 void Runtime::open_gui_locked() {
@@ -195,11 +323,10 @@ void Runtime::open_gui_locked() {
     // Free the cursor. The game hides/locks it while in the world; every ShowCursor
     // call we make is counted so close can undo exactly what open did.
     ClipCursor(nullptr);
-    for (int i = 0; i < 8 && ShowCursor(TRUE) < 0; ++i) ++cursor_show_balance_;
-    if (cursor_show_balance_ == 0) {
-        // The display counter was already >= 0; add one so we own a balanced pair.
-        ShowCursor(TRUE);
+    for (int i = 0; i < 32; ++i) {
+        const int count = ShowCursor(TRUE);
         ++cursor_show_balance_;
+        if (count >= 0) break;
     }
     left_clicks_.clear();
     right_clicks_.clear();
@@ -224,6 +351,14 @@ void Runtime::save_config_locked() {
 bool Runtime::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
                              LRESULT& result) {
     if (!running_.load()) return false;
+    if (message == WM_KILLFOCUS || (message == WM_ACTIVATEAPP && wparam == FALSE)) {
+        if (gui_open_.load()) {
+            std::lock_guard lock(mutex_);
+            if (radial_open_) finish_radial_locked(false);
+            if (gui_.target_visible()) close_gui_locked();
+        }
+        return false;
+    }
     const bool key_message = message == WM_KEYDOWN || message == WM_SYSKEYDOWN ||
                              message == WM_KEYUP || message == WM_SYSKEYUP;
     // Hot path: while the GUI is closed only key messages can matter (the toggle key).
@@ -241,15 +376,52 @@ bool Runtime::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM lp
         const std::uint32_t key = physical_key_code(static_cast<UINT>(wparam), lparam);
         const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         const bool repeat = (static_cast<std::uint64_t>(lparam) & (1ULL << 30)) != 0;
-        if (down && !repeat && key == gui_.gui_toggle_key() && !gui_.capturing_keybind()) {
+        if (radial_open_ && !down && key == VK_RSHIFT) {
+            POINT cursor{};
+            if (GetCursorPos(&cursor) && ScreenToClient(window, &cursor))
+                radial_selection_ = radial_selection_locked(
+                    static_cast<float>(cursor.x) / scale, static_cast<float>(cursor.y) / scale,
+                    width / scale, height / scale);
+            finish_radial_locked(true);
+            result = 0;
+            return true;
+        }
+        if (radial_open_ && down && key == VK_ESCAPE) {
+            finish_radial_locked(false);
+            result = 0;
+            return true;
+        }
+        if (down && !repeat && key == VK_RSHIFT && !gui_.capturing_keybind()) {
             if (gui_.target_visible()) {
                 close_gui_locked();
-                result = 0;
-                return true; // the closing key press is not forwarded to the game
+            } else {
+                open_radial_locked();
             }
-            open_gui_locked();
-            return false; // opening key still reaches the game; harmless for Right Shift
+            result = 0;
+            return true;
         }
+        if (down && !repeat && key == gui_.gui_toggle_key() && key != VK_RSHIFT &&
+            !gui_.capturing_keybind()) {
+            if (gui_.target_visible()) close_gui_locked();
+            else open_gui_locked();
+            result = 0;
+            return true;
+        }
+    }
+    if (radial_open_) {
+        if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN) {
+            const float x = static_cast<float>(GET_X_LPARAM(lparam)) / scale;
+            const float y = static_cast<float>(GET_Y_LPARAM(lparam)) / scale;
+            radial_selection_ = radial_selection_locked(x, y, width / scale, height / scale);
+            finish_radial_locked(message == WM_LBUTTONDOWN);
+            result = 0;
+            return true;
+        }
+        if (message == WM_INPUT) {
+            result = DefWindowProcW(window, message, wparam, lparam);
+            return true;
+        }
+        return false;
     }
     if (!gui_.target_visible()) return false;
 
@@ -313,7 +485,7 @@ bool Runtime::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM lp
         event.button = left ? input::MouseButton::left : input::MouseButton::right;
         event.x = static_cast<float>(GET_X_LPARAM(lparam)) / scale;
         event.y = static_cast<float>(GET_Y_LPARAM(lparam)) / scale;
-        dispatch_locked(event, width, height);
+        if (!dispatch_locked(event, width, height)) return false;
         result = 0;
         return true;
     }
@@ -325,19 +497,34 @@ bool Runtime::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM lp
         event.x = static_cast<float>(point.x) / scale;
         event.y = static_cast<float>(point.y) / scale;
         event.scroll_delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) / static_cast<float>(WHEEL_DELTA);
-        dispatch_locked(event, width, height);
+        if (!dispatch_locked(event, width, height)) return false;
         result = 0;
         return true;
     }
     case WM_SETCURSOR:
-        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-        result = TRUE;
-        return true;
+        {
+            POINT cursor{};
+            if (GetCursorPos(&cursor) && ScreenToClient(window, &cursor) &&
+                capture_gui_pointer_locked(static_cast<float>(cursor.x) / scale,
+                                           static_cast<float>(cursor.y) / scale, width, height)) {
+                SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+                result = TRUE;
+                return true;
+            }
+            return false;
+        }
     case WM_INPUT:
-        // Raw mouse deltas drive camera look; swallow them while the GUI is open.
-        // DefWindowProc must still run so the system can free the raw input buffer.
-        result = DefWindowProcW(window, message, wparam, lparam);
-        return true;
+        {
+            POINT cursor{};
+            if (GetCursorPos(&cursor) && ScreenToClient(window, &cursor) &&
+                capture_gui_pointer_locked(static_cast<float>(cursor.x) / scale,
+                                           static_cast<float>(cursor.y) / scale, width, height)) {
+                // DefWindowProc must still run so the system can free the raw input buffer.
+                result = DefWindowProcW(window, message, wparam, lparam);
+                return true;
+            }
+            return false;
+        }
     case WM_MOUSEMOVE:
     case WM_MBUTTONDOWN:
     case WM_MBUTTONUP:
@@ -346,8 +533,7 @@ bool Runtime::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM lp
     case WM_MOUSEHWHEEL:
     case WM_LBUTTONDBLCLK:
     case WM_RBUTTONDBLCLK:
-        result = 0;
-        return true;
+        return false;
     default:
         return false;
     }
@@ -545,6 +731,11 @@ void Runtime::on_present() {
     }
 }
 
+std::uint32_t Runtime::present_sync_interval(std::uint32_t requested) {
+    std::lock_guard lock(mutex_);
+    return gui_.vsync_enabled() ? std::max(1U, requested) : 0U;
+}
+
 void Runtime::sync_modules_locked(Clock::time_point now) {
     if (last_process_sample_ == Clock::time_point{} ||
         now - last_process_sample_ >= std::chrono::milliseconds(250)) {
@@ -650,7 +841,7 @@ void Runtime::handle_profile_commands_locked() {
 }
 
 void Runtime::render(ImDrawList& list, ImFont* regular, ImFont* semibold, float width_px,
-                     float height_px) {
+                     float height_px, ImTextureID frost_texture) {
     if (!running_.load() || width_px <= 0.0f || height_px <= 0.0f) return;
     std::lock_guard lock(mutex_);
     const auto now = Clock::now();
@@ -661,19 +852,27 @@ void Runtime::render(ImDrawList& list, ImFont* regular, ImFont* semibold, float 
     sync_modules_locked(now);
     const float scale = dpi_scale_locked();
     const auto viewport = viewport_locked(width_px, height_px);
-    canvas_.begin(&list, scale, regular, semibold, &icons_);
+    canvas_.begin(&list, scale, regular, semibold, &icons_, frost_texture);
 
-    if (gui_.target_visible()) {
+    if (gui_.target_visible() || radial_open_) {
         ClipCursor(nullptr); // the game may re-lock the cursor every frame
         POINT cursor{};
         if (GetCursorPos(&cursor) && window_ != nullptr && ScreenToClient(window_, &cursor)) {
-            input::Event move{};
-            move.type = input::EventType::pointer_move;
-            move.x = static_cast<float>(cursor.x) / scale;
-            move.y = static_cast<float>(cursor.y) / scale;
-            gui_.handle_event(move, modules_, viewport);
+            const float x = static_cast<float>(cursor.x) / scale;
+            const float y = static_cast<float>(cursor.y) / scale;
+            if (radial_open_) {
+                radial_x_ = x;
+                radial_y_ = y;
+                radial_selection_ = radial_selection_locked(x, y, viewport.width, viewport.height);
+            } else {
+                input::Event move{};
+                move.type = input::EventType::pointer_move;
+                move.x = x;
+                move.y = y;
+                gui_.handle_event(move, modules_, viewport);
+            }
         }
-        handle_profile_commands_locked();
+        if (gui_.target_visible()) handle_profile_commands_locked();
     }
 
     const auto animation_time = std::chrono::duration<float>(now - startup_time_).count();
@@ -692,6 +891,7 @@ void Runtime::render(ImDrawList& list, ImFont* regular, ImFont* semibold, float 
     gui_.set_measured_frame_time_ms(std::isfinite(telemetry_.frame_time_ms)
         ? static_cast<float>(telemetry_.frame_time_ms) : 0.0f);
     gui_.render(canvas_, modules_, viewport, delta);
+    render_radial_locked(viewport, delta, gui_.animations_active());
 }
 
 } // namespace aqua::hook

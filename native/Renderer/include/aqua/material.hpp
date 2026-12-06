@@ -11,6 +11,7 @@ struct GlassSurfaceStyle {
     float border_thickness{1.0f};
     float opacity{1.0f};
     bool border_enabled{true};
+    bool frost{};
 };
 
 void draw_glass_surface(Canvas& canvas, Rect rect, const GlassSurfaceStyle& style);

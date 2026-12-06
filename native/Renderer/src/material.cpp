@@ -27,6 +27,7 @@ void draw_glass_surface(Canvas& canvas, Rect rect, const GlassSurfaceStyle& styl
     if (opacity <= 0.0f) return;
 
     const float radius = std::clamp(style.radius, 0.0f, std::min(rect.width, rect.height) * 0.5f);
+    if (style.frost) canvas.draw_frost_backdrop(rect, radius, opacity);
     canvas.fill_rounded_rect(rect, with_opacity(style.fill, opacity), radius);
     if (style.border_enabled && style.border_thickness > 0.0f) {
         canvas.stroke_rounded_rect(rect, with_opacity(style.border, opacity), radius,

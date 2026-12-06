@@ -59,7 +59,10 @@ bool add_one(modules::ModuleRegistry& modules, modules::HudModuleRegistry& hud_m
              std::string& error) {
     const auto id = module.id;
     const auto name = module.name;
-    const bool default_enabled = module.enabled;
+    // HUD widgets start disabled. Users can enable only the elements they want
+    // from ClickGUI, and the persisted config can still restore their choices.
+    module.enabled = false;
+    const bool default_enabled = false;
     const auto result = modules.register_module(std::move(module));
     if (result != modules::RegistryError::none) {
         error = std::string(modules::error_message(result));

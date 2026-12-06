@@ -122,7 +122,7 @@ struct ModuleGridLayout {
 };
 
 ModuleGridLayout make_module_grid(Rect bounds, float scale) noexcept {
-    constexpr std::size_t columns = 2;
+    const std::size_t columns = bounds.width >= 640.0f * scale ? 3U : 2U;
     const float horizontal_gap = 12.0f * scale;
     return {bounds, std::max(0.0f, (bounds.width - horizontal_gap) / static_cast<float>(columns)),
             76.0f * scale, horizontal_gap, 12.0f * scale, columns};
@@ -477,6 +477,16 @@ void ClickGui::set_ui_scale(float scale) noexcept {
     if (std::isfinite(scale)) ui_scale_ = std::clamp(scale, 0.65f, 1.35f);
 }
 
+void ClickGui::set_screen(Screen screen) noexcept {
+    screen_ = screen;
+    selected_module_id_.clear();
+    drawer_module_id_.clear();
+    drawer_progress_ = 0.0f;
+    context_menu_open_ = false;
+    context_module_id_.clear();
+    hud_studio_.end_pointer_action();
+}
+
 bool ClickGui::set_frame_limit(std::uint32_t frames_per_second) noexcept {
     if (frames_per_second != 0 && (frames_per_second < 15 || frames_per_second > 1000)) return false;
     frame_limit_ = frames_per_second;
@@ -538,6 +548,7 @@ void ClickGui::close() noexcept {
     context_menu_open_ = false;
     context_module_id_.clear();
     dragging_global_slider_ = GlobalSlider::none;
+    pointer_capture_active_ = false;
     hud_studio_.end_pointer_action();
 }
 
@@ -548,10 +559,11 @@ ClickGui::Layout ClickGui::make_layout(Viewport viewport) const noexcept {
     const float available_height = std::max(1.0f, viewport.height - 32.0f);
     const float requested_scale = std::isfinite(viewport.user_scale)
         ? std::clamp(viewport.user_scale * ui_scale_, 0.65f, 1.35f) : ui_scale_;
+    const float design_height = screen_ == Screen::settings ? 500.0f : base_panel_height;
     const float scale = std::max(0.35f, std::min({requested_scale, available_width / base_panel_width,
-                                                 available_height / base_panel_height}));
+                                                 available_height / design_height}));
     const float width = base_panel_width * scale;
-    const float height = base_panel_height * scale;
+    const float height = design_height * scale;
     const Rect panel{(viewport.width - width) * 0.5f, (viewport.height - height) * 0.5f, width, height};
     const Rect header{panel.x, panel.y, panel.width, 72.0f * scale};
     const float body_top = panel.y + 88.0f * scale;
@@ -605,6 +617,17 @@ bool ClickGui::handle_event(const input::Event& event, modules::ModuleRegistry& 
     pointer_x_ = event.x;
     pointer_y_ = event.y;
     const auto layout = make_layout(viewport);
+
+    if (event.type == input::EventType::pointer_down) {
+        if (!contains(layout.panel, event.x, event.y)) return false;
+        pointer_capture_active_ = true;
+    }
+    if (event.type == input::EventType::pointer_up) {
+        if (!pointer_capture_active_ && !contains(layout.panel, event.x, event.y)) return false;
+        pointer_capture_active_ = false;
+    }
+    if (event.type == input::EventType::scroll && !contains(layout.panel, event.x, event.y))
+        return false;
 
     if (event.type == input::EventType::pointer_move) {
         handle_pointer_move(event, registry, layout);
@@ -709,6 +732,12 @@ bool ClickGui::handle_event(const input::Event& event, modules::ModuleRegistry& 
         handle_key(event, registry);
     }
     return true;
+}
+
+bool ClickGui::captures_pointer(float x, float y, Viewport viewport) const noexcept {
+    if (!target_visible_ || !std::isfinite(x) || !std::isfinite(y)) return false;
+    const auto layout = make_layout(viewport);
+    return pointer_capture_active_ || contains(layout.panel, x, y);
 }
 
 void ClickGui::handle_pointer_down(const input::Event& event, modules::ModuleRegistry& registry,
@@ -1626,7 +1655,7 @@ void ClickGui::render(Canvas& target_canvas, const modules::ModuleRegistry& regi
     draw_glass_surface(canvas, panel,
         {theme_.background, theme_.separator,
          theme_.corner_radius * layout.scale, theme_.border_thickness * layout.scale,
-         open_progress_ * theme_.background_opacity, theme_.border_enabled});
+         open_progress_ * theme_.background_opacity, theme_.border_enabled, theme_.frost_enabled});
     draw_glass_surface(canvas, {panel.x, panel.y, panel.width, layout.header.height},
         {theme_.background, theme_.separator,
          theme_.corner_radius * layout.scale, theme_.border_thickness * layout.scale,

@@ -19,6 +19,7 @@ Color with_opacity(Color color, float opacity) noexcept {
 }
 
 void draw_surface(Canvas& canvas, Rect rect, Color fill, float opacity, float scale) {
+    canvas.draw_frost_backdrop(rect, hud_widget_radius * scale, opacity);
     canvas.fill_rounded_rect(rect, with_opacity(fill, opacity), hud_widget_radius * scale);
 }
 

@@ -118,20 +118,20 @@ enum class GrainTexture {
 };
 
 struct Theme {
-    Color background{0, 0, 0, 255};
-    Color surface{0, 0, 0, 255};
-    Color elevated{0, 0, 0, 255};
-    Color separator{34, 34, 34, 255};
+    Color background{12, 17, 25, 206};
+    Color surface{17, 23, 32, 154};
+    Color elevated{23, 31, 43, 184};
+    Color separator{120, 155, 174, 72};
     Color accent{104, 162, 176, 255};
     Color text{255, 255, 255, 255};
     Color muted{161, 161, 170, 255};
     Color disabled{63, 63, 70, 255};
     float grain_opacity{};
-    float background_opacity{1.0f};
-    float corner_radius{6.0f};
+    float background_opacity{0.92f};
+    float corner_radius{10.0f};
     float border_thickness{1.0f};
     bool border_enabled{true};
-    bool frost_enabled{false};
+    bool frost_enabled{true};
     GrainTexture grain_texture{GrainTexture::soft};
 };
 
@@ -200,6 +200,7 @@ public:
         emote_wheel_hold_to_open_ = enabled;
     }
     Screen screen() const noexcept { return screen_; }
+    void set_screen(Screen screen) noexcept;
     std::string_view search_query() const noexcept { return search_query_; }
     std::string_view category_filter() const noexcept { return category_filter_; }
     std::string_view selected_module_id() const noexcept { return selected_module_id_; }
@@ -213,6 +214,7 @@ public:
     const HudStudio& hud_studio() const noexcept { return hud_studio_; }
 
     bool handle_event(const input::Event& event, modules::ModuleRegistry& registry, Viewport viewport);
+    bool captures_pointer(float x, float y, Viewport viewport) const noexcept;
     void render(Canvas& canvas, const modules::ModuleRegistry& registry, Viewport viewport, float delta_seconds);
 
 private:
@@ -287,6 +289,7 @@ private:
     bool search_focused_{};
     bool dragging_slider_{};
     GlobalSlider dragging_global_slider_{GlobalSlider::none};
+    bool pointer_capture_active_{};
     bool editing_number_{};
     bool editing_text_{};
     bool dragging_hud_{};

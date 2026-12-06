@@ -34,7 +34,7 @@ private:
 class ImGuiCanvas final : public ui::Canvas {
 public:
     void begin(ImDrawList* list, float scale, ImFont* regular, ImFont* semibold,
-               const IconStore* icons) noexcept;
+               const IconStore* icons, ImTextureID frost_texture = ImTextureID_Invalid) noexcept;
 
     void fill_rounded_rect(ui::Rect rect, ui::Color color, float radius) override;
     void stroke_rounded_rect(ui::Rect rect, ui::Color color, float radius, float thickness) override;
@@ -42,6 +42,7 @@ public:
     void draw_text(ui::Point origin, std::string_view value, const ui::TextStyle& style) override;
     ui::TextMetrics measure_text(std::string_view value, const ui::TextStyle& style) override;
     bool draw_icon(ui::ResourceId id, ui::Rect rect, ui::Color color) override;
+    void draw_frost_backdrop(ui::Rect rect, float radius, float opacity) override;
     void push_clip(ui::Rect rect) override;
     void pop_clip() override;
 
@@ -55,6 +56,7 @@ private:
     ImFont* regular_{};
     ImFont* semibold_{};
     const IconStore* icons_{};
+    ImTextureID frost_texture_{ImTextureID_Invalid};
 };
 
 } // namespace aqua::hook

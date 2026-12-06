@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <memory>
@@ -41,8 +42,9 @@ public:
 
     // Render thread.
     void on_present();
+    std::uint32_t present_sync_interval(std::uint32_t requested);
     void render(ImDrawList& list, ImFont* regular, ImFont* semibold, float width_px,
-                float height_px);
+                float height_px, ImTextureID frost_texture = ImTextureID_Invalid);
 
     // Window thread. Returns true when the message was consumed by Aqua's GUI.
     bool handle_message(HWND window, UINT message, WPARAM wparam, LPARAM lparam, LRESULT& result);
@@ -67,7 +69,12 @@ private:
     void save_config_locked();
     float dpi_scale_locked() const noexcept;
     ui::Viewport viewport_locked(float width_px, float height_px) const noexcept;
-    void dispatch_locked(const input::Event& event, float width_px, float height_px);
+    bool dispatch_locked(const input::Event& event, float width_px, float height_px);
+    void open_radial_locked();
+    void finish_radial_locked(bool commit);
+    int radial_selection_locked(float x, float y, float width_px, float height_px) const noexcept;
+    void render_radial_locked(ui::Viewport viewport, float delta, bool animations_enabled);
+    bool capture_gui_pointer_locked(float x, float y, float width_px, float height_px) const noexcept;
     static std::uint32_t count_recent(std::deque<Clock::time_point>& clicks, Clock::time_point now);
 
     std::mutex mutex_;
@@ -115,6 +122,12 @@ private:
     int cursor_show_balance_{};
     std::uint16_t pending_high_surrogate_{};
     bool toggle_key_was_down_{};
+    bool radial_open_{};
+    bool radial_closing_{};
+    int radial_selection_{-1};
+    float radial_progress_{};
+    float radial_x_{};
+    float radial_y_{};
 
     static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
 };

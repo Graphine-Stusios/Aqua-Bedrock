@@ -17,7 +17,9 @@
 #include <imgui_impl_dx12.h>
 
 #include <chrono>
+#include <array>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <vector>
 
@@ -35,11 +37,16 @@ void safe_release(T*& pointer) noexcept {
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using Present1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
 using ResizeFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+using Resize1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT,
+                                              const UINT*, IUnknown* const*);
+using FullscreenFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, BOOL, IDXGIOutput*);
 using ExecuteFn = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
 
 PresentFn g_present_original{};
 Present1Fn g_present1_original{};
 ResizeFn g_resize_original{};
+Resize1Fn g_resize1_original{};
+FullscreenFn g_fullscreen_original{};
 ExecuteFn g_execute_original{};
 
 HMODULE g_module{};
@@ -53,14 +60,23 @@ constexpr UINT srv_heap_size = 64;
 struct Dx11State {
     ID3D11Device* device{};
     ID3D11DeviceContext* context{};
-    ID3D11RenderTargetView* target{};
+    std::vector<ID3D11RenderTargetView*> targets;
 };
 
 struct Dx12Frame {
     ID3D12CommandAllocator* allocator{};
+    ID3D12Resource* frost_upload{};
+    ID3D12Resource* frost_readback{};
     ID3D12Resource* buffer{};
     D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
     UINT64 fence_value{};
+    UINT64 frost_readback_size{};
+    UINT64 frost_footprint_offset{};
+    UINT frost_row_pitch{};
+    DXGI_FORMAT frost_source_format{DXGI_FORMAT_UNKNOWN};
+    UINT frost_source_width{};
+    UINT frost_source_height{};
+    bool frost_readback_pending{};
 };
 
 struct Dx12State {
@@ -79,6 +95,40 @@ struct Dx12State {
     bool targets_valid{};
 };
 
+struct Dx11Readback {
+    ID3D11Texture2D* texture{};
+    ID3D11Query* query{};
+    UINT source_width{};
+    UINT source_height{};
+    DXGI_FORMAT source_format{DXGI_FORMAT_UNKNOWN};
+    bool pending{};
+};
+
+struct FrostState {
+    UINT width{};
+    UINT height{};
+    UINT source_width{};
+    UINT source_height{};
+    std::vector<std::uint8_t> pixels;
+    std::vector<std::uint8_t> scratch;
+    std::vector<std::uint8_t> downsampled;
+    std::array<Dx11Readback, 2> dx11_readbacks{};
+    UINT dx11_next_readback{};
+    ID3D11Texture2D* dx11_texture{};
+    ID3D11ShaderResourceView* dx11_view{};
+    ID3D12Resource* dx12_texture{};
+    D3D12_CPU_DESCRIPTOR_HANDLE dx12_cpu{};
+    D3D12_GPU_DESCRIPTOR_HANDLE dx12_gpu{};
+    ImTextureID texture_id{ImTextureID_Invalid};
+    UINT row_pitch{};
+    bool captured{};
+    bool updated{};
+    bool pending_upload{};
+    bool capture_requested{};
+    std::chrono::steady_clock::time_point last_capture{};
+    std::chrono::steady_clock::time_point last_request{};
+};
+
 struct HookState {
     Backend backend{Backend::none};
     bool imgui_ready{};
@@ -86,6 +136,7 @@ struct HookState {
     ImFont* semibold{};
     Dx11State dx11;
     Dx12State dx12;
+    FrostState frost;
     ID3D12CommandQueue* queue{};
     ID3D12Device* queue_device{};
     std::chrono::steady_clock::time_point last_frame{};
@@ -135,21 +186,34 @@ bool dx11_prepare(IDXGISwapChain* swap_chain, ID3D11Device* device) {
         if (!ImGui_ImplDX11_Init(g.dx11.device, g.dx11.context)) return false;
         g.backend = Backend::dx11;
     }
-    if (g.dx11.target == nullptr) {
-        ID3D11Texture2D* back_buffer = nullptr;
-        if (FAILED(swap_chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer))) || back_buffer == nullptr)
+    if (g.dx11.targets.empty()) {
+        DXGI_SWAP_CHAIN_DESC desc{};
+        if (FAILED(swap_chain->GetDesc(&desc)) || desc.BufferCount == 0 || desc.BufferCount > 16)
             return false;
-        const HRESULT created = g.dx11.device->CreateRenderTargetView(back_buffer, nullptr, &g.dx11.target);
-        back_buffer->Release();
-        if (FAILED(created)) return false;
+        g.dx11.targets.resize(desc.BufferCount, nullptr);
+        for (UINT i = 0; i < desc.BufferCount; ++i) {
+            ID3D11Texture2D* back_buffer = nullptr;
+            if (FAILED(swap_chain->GetBuffer(i, IID_PPV_ARGS(&back_buffer))) || back_buffer == nullptr)
+                return false;
+            const HRESULT created = g.dx11.device->CreateRenderTargetView(
+                back_buffer, nullptr, &g.dx11.targets[i]);
+            back_buffer->Release();
+            if (FAILED(created)) return false;
+        }
     }
     return true;
 }
 
-void dx11_release_targets() { safe_release(g.dx11.target); }
+void frost_release() noexcept;
+
+void dx11_release_targets() {
+    for (auto*& target : g.dx11.targets) safe_release(target);
+    g.dx11.targets.clear();
+}
 
 void dx11_shutdown() {
     if (g.backend != Backend::dx11) return;
+    frost_release();
     ImGui_ImplDX11_Shutdown();
     dx11_release_targets();
     safe_release(g.dx11.context);
@@ -182,6 +246,47 @@ void srv_free(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_G
     if (index < state.srv_used.size()) state.srv_used[index] = false;
 }
 
+void frost_release() noexcept {
+    auto& frost = g.frost;
+    safe_release(frost.dx11_view);
+    safe_release(frost.dx11_texture);
+    for (auto& readback : frost.dx11_readbacks) {
+        safe_release(readback.query);
+        safe_release(readback.texture);
+        readback = {};
+    }
+    frost.dx11_next_readback = 0;
+    if (frost.dx12_gpu.ptr != 0 && g.dx12.srv_heap != nullptr && g.dx12.srv_increment != 0) {
+        const SIZE_T start = g.dx12.srv_heap->GetCPUDescriptorHandleForHeapStart().ptr;
+        const SIZE_T index = (frost.dx12_cpu.ptr - start) / g.dx12.srv_increment;
+        if (index < g.dx12.srv_used.size()) g.dx12.srv_used[index] = false;
+    }
+    frost.dx12_gpu = {};
+    frost.dx12_cpu = {};
+    safe_release(frost.dx12_texture);
+    for (auto& frame : g.dx12.frames) {
+        safe_release(frame.frost_upload);
+        safe_release(frame.frost_readback);
+        frame.frost_readback_pending = false;
+        frame.frost_readback_size = 0;
+    }
+    frost.texture_id = ImTextureID_Invalid;
+    frost.pending_upload = false;
+    frost.captured = false;
+    frost.updated = false;
+    frost.capture_requested = false;
+    frost.last_capture = {};
+    frost.last_request = {};
+    frost.width = 0;
+    frost.height = 0;
+    frost.source_width = 0;
+    frost.source_height = 0;
+    frost.row_pitch = 0;
+    frost.pixels.clear();
+    frost.scratch.clear();
+    frost.downsampled.clear();
+}
+
 void dx12_wait_idle() {
     auto& state = g.dx12;
     if (g.queue == nullptr || state.fence == nullptr || state.fence_event == nullptr) return;
@@ -202,9 +307,13 @@ void dx12_shutdown() {
     if (g.backend != Backend::dx12) return;
     auto& state = g.dx12;
     dx12_wait_idle();
+    frost_release();
     ImGui_ImplDX12_Shutdown();
     dx12_release_targets();
-    for (auto& frame : state.frames) safe_release(frame.allocator);
+    for (auto& frame : state.frames) {
+        safe_release(frame.frost_upload);
+        safe_release(frame.allocator);
+    }
     state.frames.clear();
     safe_release(state.command_list);
     safe_release(state.rtv_heap);
@@ -295,19 +404,430 @@ bool dx12_prepare(IDXGISwapChain3* swap_chain, ID3D12Device* device) {
     return true;
 }
 
+bool frost_prepare_capture_buffers(UINT source_width, UINT source_height) {
+    auto& frost = g.frost;
+    if (source_width < 32 || source_height < 32 || source_width > 16384 || source_height > 16384)
+        return false;
+    const UINT width = std::max(1U, source_width / 4U);
+    const UINT height = std::max(1U, source_height / 4U);
+    if (frost.width != width || frost.height != height) {
+        frost_release();
+        frost.width = width;
+        frost.height = height;
+        const auto byte_count = static_cast<std::size_t>(width) * height * 4U;
+        frost.pixels.resize(byte_count);
+        frost.scratch.resize(byte_count);
+        frost.downsampled.resize(byte_count);
+    }
+    return true;
+}
+
+bool frost_process_capture(const std::uint8_t* source, UINT source_width, UINT source_height,
+                           std::size_t source_pitch, DXGI_FORMAT format) {
+    auto& frost = g.frost;
+    const bool bgra = format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+                      format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    const bool rgba = format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+                      format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    if (source == nullptr || (!bgra && !rgba) ||
+        !frost_prepare_capture_buffers(source_width, source_height)) return false;
+
+    for (UINT y = 0; y < frost.height; ++y) {
+        const UINT sy = std::min(source_height - 1U,
+            static_cast<UINT>((static_cast<std::uint64_t>(y) * source_height) / frost.height));
+        const auto* input_row = source + static_cast<std::size_t>(sy) * source_pitch;
+        for (UINT x = 0; x < frost.width; ++x) {
+            const UINT sx = std::min(source_width - 1U,
+                static_cast<UINT>((static_cast<std::uint64_t>(x) * source_width) / frost.width));
+            const auto* pixel = input_row + static_cast<std::size_t>(sx) * 4U;
+            auto* output = frost.downsampled.data() +
+                (static_cast<std::size_t>(y) * frost.width + x) * 4U;
+            if (bgra) std::memcpy(output, pixel, 4U);
+            else {
+                output[0] = pixel[2];
+                output[1] = pixel[1];
+                output[2] = pixel[0];
+                output[3] = pixel[3];
+            }
+        }
+    }
+
+    const UINT radius = std::clamp(std::min(frost.width, frost.height) / 80U, 2U, 5U);
+    for (UINT y = 0; y < frost.height; ++y) {
+        const auto* input = frost.downsampled.data() + static_cast<std::size_t>(y) * frost.width * 4U;
+        auto* output = frost.scratch.data() + static_cast<std::size_t>(y) * frost.width * 4U;
+        unsigned sums[4]{};
+        for (UINT i = 0; i <= std::min(radius, frost.width - 1U); ++i)
+            for (UINT c = 0; c < 4; ++c) sums[c] += input[i * 4U + c];
+        for (UINT x = 0; x < frost.width; ++x) {
+            const UINT first = x > radius ? x - radius : 0;
+            const UINT last = std::min(frost.width - 1U, x + radius);
+            const unsigned count = last - first + 1U;
+            for (UINT c = 0; c < 4; ++c)
+                output[x * 4U + c] = static_cast<std::uint8_t>(sums[c] / count);
+            if (x >= radius)
+                for (UINT c = 0; c < 4; ++c) sums[c] -= input[(x - radius) * 4U + c];
+            if (x + radius + 1U < frost.width)
+                for (UINT c = 0; c < 4; ++c) sums[c] += input[(x + radius + 1U) * 4U + c];
+        }
+    }
+    for (UINT x = 0; x < frost.width; ++x) {
+        unsigned sums[4]{};
+        for (UINT i = 0; i <= std::min(radius, frost.height - 1U); ++i) {
+            const auto offset = (static_cast<std::size_t>(i) * frost.width + x) * 4U;
+            for (UINT c = 0; c < 4; ++c) sums[c] += frost.scratch[offset + c];
+        }
+        for (UINT y = 0; y < frost.height; ++y) {
+            const UINT first = y > radius ? y - radius : 0;
+            const UINT last = std::min(frost.height - 1U, y + radius);
+            const unsigned count = last - first + 1U;
+            const auto output_offset = (static_cast<std::size_t>(y) * frost.width + x) * 4U;
+            for (UINT c = 0; c < 4; ++c)
+                frost.pixels[output_offset + c] = static_cast<std::uint8_t>(sums[c] / count);
+            if (y >= radius) {
+                const auto remove_offset = (static_cast<std::size_t>(y - radius) * frost.width + x) * 4U;
+                for (UINT c = 0; c < 4; ++c) sums[c] -= frost.scratch[remove_offset + c];
+            }
+            if (y + radius + 1U < frost.height) {
+                const auto add_offset = (static_cast<std::size_t>(y + radius + 1U) * frost.width + x) * 4U;
+                for (UINT c = 0; c < 4; ++c) sums[c] += frost.scratch[add_offset + c];
+            }
+        }
+    }
+
+    std::uint64_t luminance_sum = 0;
+    for (std::size_t index = 0; index < frost.pixels.size(); index += 4) {
+        frost.pixels[index + 3] = 255;
+        luminance_sum += static_cast<std::uint64_t>(frost.pixels[index]) +
+                         frost.pixels[index + 1] + frost.pixels[index + 2];
+    }
+    if (luminance_sum < static_cast<std::uint64_t>(frost.width) * frost.height * 3U * 3U)
+        return false;
+
+    frost.source_width = source_width;
+    frost.source_height = source_height;
+    frost.captured = true;
+    frost.updated = true;
+    frost.last_capture = std::chrono::steady_clock::now();
+    return true;
+}
+
+bool frost_capture_dx11(IDXGISwapChain* swap_chain, ID3D11DeviceContext* context,
+                        UINT source_width, UINT source_height) {
+    auto& frost = g.frost;
+    frost.updated = false;
+    if (swap_chain == nullptr || context == nullptr ||
+        !frost_prepare_capture_buffers(source_width, source_height)) return false;
+
+    for (auto& slot : frost.dx11_readbacks) {
+        if (!slot.pending) continue;
+        const HRESULT ready = context->GetData(slot.query, nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        if (ready != S_OK) continue;
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (SUCCEEDED(context->Map(slot.texture, 0, D3D11_MAP_READ,
+                                   D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped))) {
+            frost_process_capture(static_cast<const std::uint8_t*>(mapped.pData),
+                                  slot.source_width, slot.source_height, mapped.RowPitch,
+                                  slot.source_format);
+            context->Unmap(slot.texture, 0);
+            slot.pending = false;
+        }
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    if (frost.last_request == std::chrono::steady_clock::time_point{} ||
+        now - frost.last_request >= std::chrono::milliseconds(50)) {
+        Dx11Readback* slot = nullptr;
+        for (UINT attempt = 0; attempt < frost.dx11_readbacks.size(); ++attempt) {
+            const UINT index = (frost.dx11_next_readback + attempt) %
+                               static_cast<UINT>(frost.dx11_readbacks.size());
+            if (!frost.dx11_readbacks[index].pending) {
+                slot = &frost.dx11_readbacks[index];
+                frost.dx11_next_readback = (index + 1U) %
+                    static_cast<UINT>(frost.dx11_readbacks.size());
+                break;
+            }
+        }
+        if (slot != nullptr) {
+            IDXGISwapChain3* swap_chain3 = nullptr;
+            UINT buffer_index = 0;
+            if (SUCCEEDED(swap_chain->QueryInterface(IID_PPV_ARGS(&swap_chain3))) &&
+                swap_chain3 != nullptr) {
+                buffer_index = swap_chain3->GetCurrentBackBufferIndex();
+                swap_chain3->Release();
+            }
+            ID3D11Texture2D* back_buffer = nullptr;
+            if (SUCCEEDED(swap_chain->GetBuffer(buffer_index, IID_PPV_ARGS(&back_buffer))) &&
+                back_buffer != nullptr) {
+                D3D11_TEXTURE2D_DESC source_desc{};
+                back_buffer->GetDesc(&source_desc);
+                const bool format_supported =
+                    source_desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+                    source_desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+                    source_desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+                    source_desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+                if (format_supported && source_desc.SampleDesc.Count == 1) {
+                    if (slot->texture == nullptr || slot->source_width != source_desc.Width ||
+                        slot->source_height != source_desc.Height ||
+                        slot->source_format != source_desc.Format) {
+                        safe_release(slot->query);
+                        safe_release(slot->texture);
+                        D3D11_TEXTURE2D_DESC staging = source_desc;
+                        staging.Usage = D3D11_USAGE_STAGING;
+                        staging.BindFlags = 0;
+                        staging.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                        staging.MiscFlags = 0;
+                        D3D11_QUERY_DESC query_desc{D3D11_QUERY_EVENT, 0};
+                        if (FAILED(g.dx11.device->CreateTexture2D(&staging, nullptr, &slot->texture)) ||
+                            FAILED(g.dx11.device->CreateQuery(&query_desc, &slot->query))) {
+                            safe_release(slot->query);
+                            safe_release(slot->texture);
+                        } else {
+                            slot->source_width = source_desc.Width;
+                            slot->source_height = source_desc.Height;
+                            slot->source_format = source_desc.Format;
+                        }
+                    }
+                    if (slot->texture != nullptr && slot->query != nullptr) {
+                        context->CopyResource(slot->texture, back_buffer);
+                        context->End(slot->query);
+                        slot->pending = true;
+                        frost.last_request = now;
+                    }
+                }
+                back_buffer->Release();
+            }
+        }
+    }
+    return frost.captured;
+}
+ImTextureID frost_update_dx11(ID3D11Device* device, ID3D11DeviceContext* context) {
+    auto& frost = g.frost;
+    if (!frost.captured || device == nullptr || context == nullptr) return ImTextureID_Invalid;
+    if (frost.dx11_texture == nullptr) {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = frost.width;
+        desc.Height = frost.height;
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &frost.dx11_texture)) ||
+            FAILED(device->CreateShaderResourceView(frost.dx11_texture, nullptr, &frost.dx11_view))) {
+            safe_release(frost.dx11_view);
+            safe_release(frost.dx11_texture);
+            return ImTextureID_Invalid;
+        }
+    }
+    context->UpdateSubresource(frost.dx11_texture, 0, nullptr, frost.pixels.data(), frost.width * 4U, 0);
+    frost.texture_id = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(frost.dx11_view));
+    return frost.texture_id;
+}
+
+bool frost_ensure_dx12(ID3D12Device* device) {
+    auto& frost = g.frost;
+    auto& state = g.dx12;
+    if (!frost.captured || device == nullptr || state.srv_heap == nullptr) return false;
+    if (frost.dx12_texture != nullptr) return true;
+    frost.row_pitch = (frost.width * 4U + 255U) & ~255U;
+    D3D12_RESOURCE_DESC texture{};
+    texture.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    texture.Width = frost.width;
+    texture.Height = frost.height;
+    texture.DepthOrArraySize = 1;
+    texture.MipLevels = 1;
+    texture.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    texture.SampleDesc.Count = 1;
+    texture.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    D3D12_HEAP_PROPERTIES default_heap{};
+    default_heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    if (FAILED(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &texture,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+            IID_PPV_ARGS(&frost.dx12_texture)))) return false;
+
+    srv_alloc(nullptr, &frost.dx12_cpu, &frost.dx12_gpu);
+    if (frost.dx12_gpu.ptr == 0) {
+        safe_release(frost.dx12_texture);
+        return false;
+    }
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv.Format = texture.Format;
+    srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv.Texture2D.MipLevels = 1;
+    device->CreateShaderResourceView(frost.dx12_texture, &srv, frost.dx12_cpu);
+
+    D3D12_HEAP_PROPERTIES upload_heap{};
+    upload_heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    D3D12_RESOURCE_DESC upload{};
+    upload.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    upload.Width = static_cast<UINT64>(frost.row_pitch) * frost.height;
+    upload.Height = 1;
+    upload.DepthOrArraySize = 1;
+    upload.MipLevels = 1;
+    upload.SampleDesc.Count = 1;
+    upload.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    for (auto& frame : state.frames) {
+        if (FAILED(device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &upload,
+                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&frame.frost_upload)))) {
+            frost_release();
+            return false;
+        }
+    }
+    frost.texture_id = static_cast<ImTextureID>(frost.dx12_gpu.ptr);
+    return true;
+}
+
+bool dx12_prepare_readback(ID3D12Device* device, Dx12Frame& frame, ID3D12Resource* source) {
+    if (device == nullptr || source == nullptr) return false;
+    D3D12_RESOURCE_DESC desc = source->GetDesc();
+    if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1 ||
+        desc.Width == 0 || desc.Height == 0 || desc.Width > 16384 || desc.Height > 16384 ||
+        (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM &&
+         desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB &&
+         desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM &&
+         desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)) return false;
+    if (frame.frost_readback != nullptr && frame.frost_source_width == desc.Width &&
+        frame.frost_source_height == desc.Height && frame.frost_source_format == desc.Format)
+        return true;
+    if (frame.frost_readback_pending) return false;
+    safe_release(frame.frost_readback);
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+    UINT rows = 0;
+    UINT64 row_size = 0;
+    UINT64 total_size = 0;
+    device->GetCopyableFootprints(&desc, 0, 1, 0, &footprint, &rows, &row_size, &total_size);
+    if (total_size == 0 || footprint.Footprint.RowPitch == 0) return false;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC buffer{};
+    buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width = total_size;
+    buffer.Height = 1;
+    buffer.DepthOrArraySize = 1;
+    buffer.MipLevels = 1;
+    buffer.SampleDesc.Count = 1;
+    buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&frame.frost_readback))))
+        return false;
+    frame.frost_readback_size = total_size;
+    frame.frost_footprint_offset = footprint.Offset;
+    frame.frost_row_pitch = footprint.Footprint.RowPitch;
+    frame.frost_source_format = desc.Format;
+    frame.frost_source_width = static_cast<UINT>(desc.Width);
+    frame.frost_source_height = desc.Height;
+    return true;
+}
+
+void dx12_poll_readbacks() {
+    auto& state = g.dx12;
+    if (state.fence == nullptr) return;
+    for (auto& frame : state.frames) {
+        if (!frame.frost_readback_pending || frame.frost_readback == nullptr ||
+            state.fence->GetCompletedValue() < frame.fence_value) continue;
+        void* mapped = nullptr;
+        D3D12_RANGE range{0, static_cast<SIZE_T>(frame.frost_readback_size)};
+        if (SUCCEEDED(frame.frost_readback->Map(0, &range, &mapped)) && mapped != nullptr) {
+            frost_process_capture(static_cast<const std::uint8_t*>(mapped) + frame.frost_footprint_offset,
+                frame.frost_source_width, frame.frost_source_height, frame.frost_row_pitch,
+                frame.frost_source_format);
+            D3D12_RANGE no_write{0, 0};
+            frame.frost_readback->Unmap(0, &no_write);
+        }
+        frame.frost_readback_pending = false;
+    }
+}
+
 void dx12_render(IDXGISwapChain3* swap_chain, ImDrawData* draw_data) {
     auto& state = g.dx12;
     const UINT index = swap_chain->GetCurrentBackBufferIndex();
     if (index >= state.frames.size() || state.frames[index].buffer == nullptr) return;
     Dx12Frame& frame = state.frames[index];
 
-    if (frame.fence_value != 0 && state.fence->GetCompletedValue() < frame.fence_value) {
-        state.fence->SetEventOnCompletion(frame.fence_value, state.fence_event);
-        WaitForSingleObject(state.fence_event, 2000);
-    }
+    // Never block Present waiting for the GPU. If this swap-chain buffer is still
+    // in flight, skip one overlay frame and let the game continue normally.
+    if (frame.fence_value != 0 && state.fence->GetCompletedValue() < frame.fence_value) return;
     if (FAILED(frame.allocator->Reset()) ||
         FAILED(state.command_list->Reset(frame.allocator, nullptr)))
         return;
+
+    bool capture_recorded = false;
+    if (Runtime::instance().gui_open() && !frame.frost_readback_pending &&
+        (g.frost.last_request == std::chrono::steady_clock::time_point{} ||
+         std::chrono::steady_clock::now() - g.frost.last_request >= std::chrono::milliseconds(50)) &&
+        dx12_prepare_readback(state.device, frame, frame.buffer)) {
+        D3D12_RESOURCE_BARRIER capture_barrier{};
+        capture_barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        capture_barrier.Transition.pResource = frame.buffer;
+        capture_barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        capture_barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+        capture_barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        state.command_list->ResourceBarrier(1, &capture_barrier);
+        D3D12_TEXTURE_COPY_LOCATION source_location{};
+        source_location.pResource = frame.buffer;
+        source_location.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        source_location.SubresourceIndex = 0;
+        D3D12_TEXTURE_COPY_LOCATION readback_location{};
+        readback_location.pResource = frame.frost_readback;
+        readback_location.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        readback_location.PlacedFootprint.Offset = frame.frost_footprint_offset;
+        readback_location.PlacedFootprint.Footprint.Format = frame.frost_source_format;
+        readback_location.PlacedFootprint.Footprint.Width = frame.frost_source_width;
+        readback_location.PlacedFootprint.Footprint.Height = frame.frost_source_height;
+        readback_location.PlacedFootprint.Footprint.Depth = 1;
+        readback_location.PlacedFootprint.Footprint.RowPitch = frame.frost_row_pitch;
+        state.command_list->CopyTextureRegion(&readback_location, 0, 0, 0, &source_location, nullptr);
+        capture_barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        capture_barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+        state.command_list->ResourceBarrier(1, &capture_barrier);
+        capture_recorded = true;
+    }
+
+    if (g.frost.pending_upload && g.frost.dx12_texture != nullptr && frame.frost_upload != nullptr) {
+        void* mapped = nullptr;
+        D3D12_RANGE no_read{0, 0};
+        if (SUCCEEDED(frame.frost_upload->Map(0, &no_read, &mapped)) && mapped != nullptr) {
+            const auto* source = g.frost.pixels.data();
+            for (UINT row = 0; row < g.frost.height; ++row)
+                std::memcpy(static_cast<std::uint8_t*>(mapped) +
+                                static_cast<std::size_t>(row) * g.frost.row_pitch,
+                            source + static_cast<std::size_t>(row) * g.frost.width * 4U,
+                            g.frost.width * 4U);
+            D3D12_RANGE written{0, static_cast<SIZE_T>(g.frost.row_pitch) * g.frost.height};
+            frame.frost_upload->Unmap(0, &written);
+
+            D3D12_RESOURCE_BARRIER frost_barrier{};
+            frost_barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            frost_barrier.Transition.pResource = g.frost.dx12_texture;
+            frost_barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            frost_barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            frost_barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+            state.command_list->ResourceBarrier(1, &frost_barrier);
+
+            D3D12_TEXTURE_COPY_LOCATION source_location{};
+            source_location.pResource = frame.frost_upload;
+            source_location.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            source_location.PlacedFootprint.Footprint.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            source_location.PlacedFootprint.Footprint.Width = g.frost.width;
+            source_location.PlacedFootprint.Footprint.Height = g.frost.height;
+            source_location.PlacedFootprint.Footprint.Depth = 1;
+            source_location.PlacedFootprint.Footprint.RowPitch = g.frost.row_pitch;
+            D3D12_TEXTURE_COPY_LOCATION destination_location{};
+            destination_location.pResource = g.frost.dx12_texture;
+            destination_location.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            destination_location.SubresourceIndex = 0;
+            state.command_list->CopyTextureRegion(&destination_location, 0, 0, 0,
+                                                   &source_location, nullptr);
+
+            frost_barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+            frost_barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            state.command_list->ResourceBarrier(1, &frost_barrier);
+        }
+        g.frost.pending_upload = false;
+    }
 
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -329,6 +849,10 @@ void dx12_render(IDXGISwapChain3* swap_chain, ImDrawData* draw_data) {
     g_execute_original(g.queue, 1, lists); // original: don't re-enter our own detour
     frame.fence_value = ++state.fence_value;
     g.queue->Signal(state.fence, frame.fence_value);
+    if (capture_recorded) {
+        frame.frost_readback_pending = true;
+        g.frost.last_request = std::chrono::steady_clock::now();
+    }
 }
 
 // ---------------------------------------------------------------- per-frame
@@ -339,16 +863,30 @@ HWND window_for(IDXGISwapChain* swap_chain) {
     return nullptr;
 }
 
+UINT current_buffer_index(IDXGISwapChain* swap_chain) {
+    IDXGISwapChain3* swap_chain3 = nullptr;
+    if (swap_chain != nullptr &&
+        SUCCEEDED(swap_chain->QueryInterface(IID_PPV_ARGS(&swap_chain3))) && swap_chain3 != nullptr) {
+        const UINT index = swap_chain3->GetCurrentBackBufferIndex();
+        swap_chain3->Release();
+        return index;
+    }
+    return 0;
+}
+
 void draw_frame(IDXGISwapChain* swap_chain) {
     Runtime& runtime = Runtime::instance();
     if (!runtime.running()) return;
 
     HWND window = window_for(swap_chain);
     if (window == nullptr) return;
-    if (window != g.window) {
+    if (g.window == nullptr) {
         g.window = window;
         runtime.attach_window(window);
     }
+    // Minecraft may create additional swap chains for menus/video surfaces.
+    // Keep the overlay and its FPS sample bound to the game's main window.
+    if (window != g.window) return;
 
     ID3D12Device* device12 = nullptr;
     ID3D11Device* device11 = nullptr;
@@ -370,6 +908,30 @@ void draw_frame(IDXGISwapChain* swap_chain) {
         const float width = static_cast<float>(desc.BufferDesc.Width);
         const float height = static_cast<float>(desc.BufferDesc.Height);
 
+        ImTextureID frost_texture = ImTextureID_Invalid;
+        if (runtime.gui_open()) {
+            if (g.backend == Backend::dx12) {
+                dx12_poll_readbacks();
+                g.frost.updated = false;
+                if (frost_ensure_dx12(g.dx12.device)) {
+                    if (g.frost.updated) g.frost.pending_upload = true;
+                    frost_texture = g.frost.texture_id;
+                }
+            } else if (frost_capture_dx11(swap_chain, g.dx11.context,
+                                          desc.BufferDesc.Width, desc.BufferDesc.Height)) {
+                if (g.frost.updated)
+                    frost_texture = frost_update_dx11(g.dx11.device, g.dx11.context);
+                else
+                    frost_texture = g.frost.texture_id;
+            }
+        } else {
+            g.frost.texture_id = ImTextureID_Invalid;
+            g.frost.captured = false;
+            g.frost.updated = false;
+            g.frost.pending_upload = false;
+            g.frost.capture_requested = false;
+        }
+
         const auto now = std::chrono::steady_clock::now();
         const float delta = g.last_frame == std::chrono::steady_clock::time_point{}
             ? 1.0f / 60.0f : std::chrono::duration<float>(now - g.last_frame).count();
@@ -380,14 +942,18 @@ void draw_frame(IDXGISwapChain* swap_chain) {
         io.DeltaTime = delta > 0.0f ? delta : 1.0f / 60.0f;
         if (g.backend == Backend::dx12) ImGui_ImplDX12_NewFrame(); else ImGui_ImplDX11_NewFrame();
         ImGui::NewFrame();
-        runtime.render(*ImGui::GetBackgroundDrawList(), g.regular, g.semibold, width, height);
+        runtime.render(*ImGui::GetBackgroundDrawList(), g.regular, g.semibold, width, height,
+                       frost_texture);
         ImGui::Render();
         ImDrawData* draw_data = ImGui::GetDrawData();
         if (g.backend == Backend::dx12) {
             dx12_render(swap_chain3, draw_data);
         } else {
-            g.dx11.context->OMSetRenderTargets(1, &g.dx11.target, nullptr);
-            ImGui_ImplDX11_RenderDrawData(draw_data);
+            const UINT index = current_buffer_index(swap_chain);
+            if (index < g.dx11.targets.size() && g.dx11.targets[index] != nullptr) {
+                g.dx11.context->OMSetRenderTargets(1, &g.dx11.targets[index], nullptr);
+                ImGui_ImplDX11_RenderDrawData(draw_data);
+            }
         }
     }
     safe_release(swap_chain3);
@@ -397,6 +963,13 @@ void draw_frame(IDXGISwapChain* swap_chain) {
 
 void present_hook_body(IDXGISwapChain* swap_chain, UINT flags) {
     if ((flags & DXGI_PRESENT_TEST) != 0) return;
+    const HWND window = window_for(swap_chain);
+    if (window == nullptr) return;
+    if (g.window == nullptr) {
+        g.window = window;
+        Runtime::instance().attach_window(window);
+    }
+    if (window != g.window) return;
 #if defined(_MSC_VER)
     // Never let an overlay fault take the game down (MSVC structured exceptions).
     __try {
@@ -417,7 +990,9 @@ void present_hook_body(IDXGISwapChain* swap_chain, UINT flags) {
 
 HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* swap_chain, UINT sync, UINT flags) {
     if (g_present_depth++ == 0) present_hook_body(swap_chain, flags);
-    const HRESULT result = g_present_original(swap_chain, sync, flags);
+    const UINT effective_sync = (flags & DXGI_PRESENT_TEST) != 0 ? sync
+        : Runtime::instance().present_sync_interval(sync);
+    const HRESULT result = g_present_original(swap_chain, effective_sync, flags);
     --g_present_depth;
     return result;
 }
@@ -425,21 +1000,40 @@ HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* swap_chain, UINT sync, UI
 HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* swap_chain, UINT sync, UINT flags,
                                         const DXGI_PRESENT_PARAMETERS* parameters) {
     if (g_present_depth++ == 0) present_hook_body(swap_chain, flags);
-    const HRESULT result = g_present1_original(swap_chain, sync, flags, parameters);
+    const UINT effective_sync = (flags & DXGI_PRESENT_TEST) != 0 ? sync
+        : Runtime::instance().present_sync_interval(sync);
+    const HRESULT result = g_present1_original(swap_chain, effective_sync, flags, parameters);
     --g_present_depth;
     return result;
 }
 
+void shutdown_backend_for_transition();
+
 HRESULT STDMETHODCALLTYPE resize_hook(IDXGISwapChain* swap_chain, UINT count, UINT width, UINT height,
                                       DXGI_FORMAT format, UINT flags) {
-    // Back buffer references must be gone before DXGI will resize.
-    if (g.backend == Backend::dx12) {
-        dx12_wait_idle();
-        dx12_release_targets();
-    } else if (g.backend == Backend::dx11) {
-        dx11_release_targets();
-    }
+    // Tear down the overlay backend before DXGI releases/recreates its buffers.
+    // Reinitializing on the next Present also refreshes DX12 frame count/RTVs,
+    // which can change during fullscreen and resolution transitions.
+    if (window_for(swap_chain) == g.window) shutdown_backend_for_transition();
     return g_resize_original(swap_chain, count, width, height, format, flags);
+}
+
+void shutdown_backend_for_transition() {
+    if (g.backend == Backend::dx12) dx12_shutdown();
+    else if (g.backend == Backend::dx11) dx11_shutdown();
+}
+
+HRESULT STDMETHODCALLTYPE resize1_hook(IDXGISwapChain3* swap_chain, UINT count, UINT width,
+                                        UINT height, DXGI_FORMAT format, UINT flags,
+                                        const UINT* node_masks, IUnknown* const* queues) {
+    if (window_for(swap_chain) == g.window) shutdown_backend_for_transition();
+    return g_resize1_original(swap_chain, count, width, height, format, flags, node_masks, queues);
+}
+
+HRESULT STDMETHODCALLTYPE fullscreen_hook(IDXGISwapChain* swap_chain, BOOL fullscreen,
+                                           IDXGIOutput* target) {
+    if (window_for(swap_chain) == g.window) shutdown_backend_for_transition();
+    return g_fullscreen_original(swap_chain, fullscreen, target);
 }
 
 void STDMETHODCALLTYPE execute_hook(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists) {
@@ -464,6 +1058,8 @@ struct Vtables {
     void* present{};
     void* present1{};
     void* resize{};
+    void* resize1{};
+    void* fullscreen{};
     void* execute{};
 };
 
@@ -521,7 +1117,13 @@ bool discover_vtables(Vtables& out) {
             void** vtable = *reinterpret_cast<void***>(swap_chain);
             out.present = vtable[8];
             out.resize = vtable[13];
+            out.fullscreen = vtable[10];
             out.present1 = vtable[22]; // IDXGISwapChain1::Present1
+            IDXGISwapChain3* swap_chain3 = nullptr;
+            if (SUCCEEDED(swap_chain->QueryInterface(IID_PPV_ARGS(&swap_chain3))) && swap_chain3 != nullptr) {
+                out.resize1 = (*reinterpret_cast<void***>(swap_chain3))[39];
+                swap_chain3->Release();
+            }
         }
         safe_release(swap_chain);
         safe_release(queue);
@@ -541,6 +1143,12 @@ bool install_hooks() {
                             reinterpret_cast<void**>(&g_present_original)) == MH_OK;
     ok = ok && MH_CreateHook(tables.resize, reinterpret_cast<void*>(&resize_hook),
                              reinterpret_cast<void**>(&g_resize_original)) == MH_OK;
+    if (ok && tables.resize1 != nullptr)
+        MH_CreateHook(tables.resize1, reinterpret_cast<void*>(&resize1_hook),
+                      reinterpret_cast<void**>(&g_resize1_original));
+    if (ok && tables.fullscreen != nullptr)
+        MH_CreateHook(tables.fullscreen, reinterpret_cast<void*>(&fullscreen_hook),
+                      reinterpret_cast<void**>(&g_fullscreen_original));
     if (ok && tables.present1 != nullptr)
         MH_CreateHook(tables.present1, reinterpret_cast<void*>(&present1_hook),
                       reinterpret_cast<void**>(&g_present1_original));

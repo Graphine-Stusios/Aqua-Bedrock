@@ -479,7 +479,7 @@ void test_not_implemented_modules_hidden() {
     scroll.y = 500.0f;
     scroll.scroll_delta = -50.0f;
     gui.handle_event(scroll, registry, viewport);
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 978.0f, 368.0f),
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 836.0f, 368.0f),
                      registry, viewport);
     require(registry.find_module("visible")->enabled &&
             !registry.find_module("internal.shared")->enabled,
@@ -624,11 +624,11 @@ void test_clickgui_interactions() {
     require(gui.search_query().empty() && gui.category_filter() == "Visual",
             "category filtering should use registered module categories");
 
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 1000.0f, 372.0f), registry, viewport);
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 840.0f, 372.0f), registry, viewport);
     const auto* alpha = registry.find_module("alpha");
     require(alpha != nullptr && alpha->enabled, "module row toggle should update registry state");
 
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 1025.0f, 372.0f), registry, viewport);
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 885.0f, 372.0f), registry, viewport);
     require(gui.screen() == ui::Screen::modules && gui.selected_module_id() == "alpha",
             "settings action should select the module in the right-hand settings pane");
     for (int frame = 0; frame < 6; ++frame) gui.render(canvas, registry, viewport, 0.1f);
@@ -755,11 +755,11 @@ void test_clickgui_animations() {
     canvas.stroke_rects.clear();
     canvas.stroke_colors.clear();
     gui.render(canvas, registry, viewport, 0.01f);
-    const auto early_hover = stroke_color_at(canvas, 622.0f, 344.0f, 426.0f, 76.0f);
+    const auto early_hover = stroke_color_at(canvas, 622.0f, 344.0f, 284.0f, 76.0f);
     require(early_hover.has_value(),
             "hovering a module card should draw its animated accent border");
 
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 978.0f, 368.0f),
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 840.0f, 368.0f),
                      registry, viewport);
     require(registry.find_module("alpha")->enabled,
             "animation test should enable the module through its card toggle");
@@ -778,7 +778,7 @@ void test_clickgui_animations() {
     canvas.stroke_colors.clear();
     gui.render(canvas, registry, viewport, 0.1f);
     const auto late_toggle = fill_color_at(canvas, 48.0f, 24.0f, 356.0f);
-    const auto late_hover = stroke_color_at(canvas, 622.0f, 344.0f, 426.0f, 76.0f);
+    const auto late_hover = stroke_color_at(canvas, 622.0f, 344.0f, 284.0f, 76.0f);
     require(late_toggle.has_value() && late_hover.has_value() &&
             color_distance(*late_toggle, gui.theme().accent) <
                 color_distance(*early_toggle, gui.theme().accent) &&
@@ -786,7 +786,7 @@ void test_clickgui_animations() {
                 color_distance(*early_hover, gui.theme().accent),
             "toggle and card-hover states should advance over elapsed time");
 
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 1025.0f, 368.0f),
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 884.0f, 368.0f),
                      registry, viewport);
     canvas.fills.clear();
     canvas.fill_colors.clear();
@@ -833,14 +833,14 @@ void test_clickgui_animations() {
                                      reduced_registry, viewport);
     RecordingCanvas reduced_canvas;
     reduced_motion_gui.render(reduced_canvas, reduced_registry, viewport, 0.01f);
-    const auto reduced_hover = stroke_color_at(reduced_canvas, 622.0f, 344.0f, 426.0f, 76.0f);
+    const auto reduced_hover = stroke_color_at(reduced_canvas, 622.0f, 344.0f, 284.0f, 76.0f);
     require(reduced_hover.has_value() &&
             reduced_hover->red == reduced_motion_gui.theme().accent.red &&
             reduced_hover->green == reduced_motion_gui.theme().accent.green &&
             reduced_hover->blue == reduced_motion_gui.theme().accent.blue,
             "reduced motion should apply the card-hover state immediately");
 
-    reduced_motion_gui.handle_event(pointer_event(input::EventType::pointer_down, 978.0f, 368.0f),
+    reduced_motion_gui.handle_event(pointer_event(input::EventType::pointer_down, 840.0f, 368.0f),
                                     reduced_registry, viewport);
     reduced_canvas.fills.clear();
     reduced_canvas.fill_colors.clear();
@@ -854,7 +854,7 @@ void test_clickgui_animations() {
             immediate_toggle->blue == reduced_motion_gui.theme().accent.blue,
             "reduced motion should apply a module toggle immediately");
 
-    reduced_motion_gui.handle_event(pointer_event(input::EventType::pointer_down, 1025.0f, 368.0f),
+    reduced_motion_gui.handle_event(pointer_event(input::EventType::pointer_down, 884.0f, 368.0f),
                                     reduced_registry, viewport);
     reduced_canvas.fills.clear();
     reduced_canvas.fill_colors.clear();
@@ -909,20 +909,20 @@ void test_context_menu_and_appearance_settings() {
 
     gui.handle_event(pointer_event(input::EventType::pointer_down, 950.0f, 235.0f), registry, viewport);
     require(gui.screen() == ui::Screen::settings, "Settings navigation should open the settings page");
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 1294.0f, 381.0f), registry, viewport);
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 1294.0f, 471.0f), registry, viewport);
     require(gui.theme().background_opacity > 0.75f && gui.theme().background_opacity < 0.80f,
             "appearance slider should update the selected theme value");
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 1420.0f, 305.0f), registry, viewport);
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 1420.0f, 393.0f), registry, viewport);
     require(gui.theme().accent.red == ui::Theme{}.accent.red &&
             gui.theme().accent.green == ui::Theme{}.accent.green &&
             std::abs(gui.theme().background_opacity - ui::Theme{}.background_opacity) < 0.001f,
             "reset appearance should restore the shared default theme");
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 640.0f, 305.0f), registry, viewport);
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 640.0f, 393.0f), registry, viewport);
     canvas.labels.clear();
     gui.render(canvas, registry, viewport, 0.016f);
     require(!has_label("Fun: Rick Roll") && has_label("Module order / emote wheel"),
             "Interface settings should not contain joke or placeholder entries");
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 1350.0f, 381.0f), registry, viewport);
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 1350.0f, 471.0f), registry, viewport);
     require(!gui.animations_enabled(),
             "interface settings should toggle Aqua UI animations");
 
@@ -933,7 +933,7 @@ void test_context_menu_and_appearance_settings() {
     element.y = element.default_y = 0.2f;
     require(gui.hud_studio().register_element(element),
             "HUD Studio anchor test element should register");
-    gui.handle_event(pointer_event(input::EventType::pointer_down, 700.0f, 235.0f), registry, viewport);
+    gui.handle_event(pointer_event(input::EventType::pointer_down, 700.0f, 325.0f), registry, viewport);
     gui.handle_event(pointer_event(input::EventType::pointer_down, 1250.0f, 638.0f), registry, viewport);
     require(gui.hud_studio().selected_id() == "hud.test",
             "HUD Studio list should select an element before editing its anchor");
@@ -1230,19 +1230,24 @@ void test_standalone_harness_catalog() {
 
     gui.open();
     const aqua::ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
+    const auto fps_element_before = std::find_if(layout.elements().begin(), layout.elements().end(),
+        [](const aqua::ui::HudElement& element) { return element.id == "hud.fps"; });
+    require(fps_element_before != layout.elements().end() && !fps_element_before->enabled &&
+            !modules.find_module("hud.fps")->enabled,
+            "fresh HUD modules and layout elements should start disabled");
     gui.handle_event(pointer_event(aqua::input::EventType::pointer_down, 700.0f, 235.0f),
                      modules, viewport);
     gui.handle_event(pointer_event(aqua::input::EventType::pointer_down, 1450.0f, 638.0f),
                      modules, viewport);
     const auto fps_element = std::find_if(layout.elements().begin(), layout.elements().end(),
         [](const aqua::ui::HudElement& element) { return element.id == "hud.fps"; });
-    require(fps_element != layout.elements().end() && !fps_element->enabled &&
-            !modules.find_module("hud.fps")->enabled,
-            "HUD element list ON/OFF control should update both module and layout state");
+    require(fps_element != layout.elements().end() && fps_element->enabled &&
+            modules.find_module("hud.fps")->enabled,
+            "HUD element list ON/OFF control should enable both module and layout state");
     gui.handle_event(pointer_event(aqua::input::EventType::pointer_down, 1450.0f, 638.0f),
                      modules, viewport);
-    require(layout.elements().front().enabled && modules.find_module("hud.fps")->enabled,
-            "HUD element list should allow re-enabling a disabled element");
+    require(!layout.elements().front().enabled && !modules.find_module("hud.fps")->enabled,
+            "HUD element list should allow disabling a fresh element");
 
 }
 

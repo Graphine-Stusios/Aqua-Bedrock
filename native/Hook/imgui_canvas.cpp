@@ -77,12 +77,13 @@ bool IconStore::draw(ImDrawList& list, ui::ResourceId id, ImVec2 min, ImVec2 max
 }
 
 void ImGuiCanvas::begin(ImDrawList* list, float scale, ImFont* regular, ImFont* semibold,
-                        const IconStore* icons) noexcept {
+                        const IconStore* icons, ImTextureID frost_texture) noexcept {
     list_ = list;
     scale_ = scale > 0.0f ? scale : 1.0f;
     regular_ = regular;
     semibold_ = semibold != nullptr ? semibold : regular;
     icons_ = icons;
+    frost_texture_ = frost_texture;
 }
 
 ImU32 ImGuiCanvas::pack(ui::Color color) noexcept {
@@ -140,6 +141,16 @@ bool ImGuiCanvas::draw_icon(ui::ResourceId id, ui::Rect rect, ui::Color color) {
     if (list_ == nullptr || icons_ == nullptr || color.alpha == 0) return false;
     return icons_->draw(*list_, id, px(rect.x, rect.y),
                         px(rect.x + rect.width, rect.y + rect.height), pack(color));
+}
+
+void ImGuiCanvas::draw_frost_backdrop(ui::Rect rect, float radius, float opacity) {
+    if (list_ == nullptr || frost_texture_ == ImTextureID_Invalid ||
+        !std::isfinite(opacity) || opacity <= 0.0f) return;
+    const float alpha = std::clamp(opacity, 0.0f, 1.0f);
+    const auto tint = IM_COL32(255, 255, 255, static_cast<int>(alpha * 255.0f));
+    list_->AddImageRounded(ImTextureRef(frost_texture_), px(rect.x, rect.y),
+        px(rect.x + rect.width, rect.y + rect.height), {0.0f, 0.0f}, {1.0f, 1.0f},
+        tint, std::max(0.0f, radius * scale_));
 }
 
 void ImGuiCanvas::push_clip(ui::Rect rect) {
