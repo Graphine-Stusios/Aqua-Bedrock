@@ -35,4 +35,6 @@ run("cmake", [
   configuration,
   "--target",
   "aqua_ui_harness",
+  "aqua_bedrock_hook",
+  "aqua_injector",
 ]);

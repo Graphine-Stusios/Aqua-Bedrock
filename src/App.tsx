@@ -275,10 +275,10 @@ export default function App() {
       if (result.running && launchMode === "aqua" && !launching) {
         try {
           const status = await invoke<AquaOverlayStatus>("get_aqua_overlay_status");
-          setOverlayStatus(status.active ? "Aqua overlay active" : "Overlay unavailable");
+          setOverlayStatus(status.active ? "Aqua active" : "Aqua unavailable");
           setOverlayError(status.active ? "" : status.message);
         } catch (error) {
-          setOverlayStatus("Overlay unavailable");
+          setOverlayStatus("Aqua unavailable");
           setOverlayError(String(error));
         }
       }
@@ -401,14 +401,14 @@ export default function App() {
   const attachAquaOverlay = async (pid: number | null) => {
     if (launchMode !== "aqua") return;
     if (!pid || !installation?.executable_path) {
-      setOverlayStatus("Overlay unavailable");
+      setOverlayStatus("Aqua unavailable");
       setOverlayError(
         "Minecraft is running, but Aqua could not verify its process ID and installed executable path.",
       );
       return;
     }
 
-    setOverlayStatus("Starting Aqua overlay");
+    setOverlayStatus("Starting Aqua");
     setOverlayError("");
     setEmoteBuildError("");
     let emoteSetupError = "";
@@ -433,7 +433,7 @@ export default function App() {
         const message = String(error);
         emoteSetupError = message;
         setEmoteBuildError(message);
-        setOverlayError(`Emote pack setup failed; the overlay will still start. ${message}`);
+        setOverlayError(`Emote pack setup failed; Aqua will still start. ${message}`);
       }
       await invoke("start_aqua_overlay", {
         gamePid: pid,
@@ -441,11 +441,11 @@ export default function App() {
       });
       setOverlayStatus(
         emoteSetupError
-          ? "Aqua overlay active; emote setup needs attention"
-          : "Aqua overlay active",
+          ? "Aqua active; emote setup needs attention"
+          : "Aqua active",
       );
     } catch (error) {
-      setOverlayStatus("Overlay unavailable");
+      setOverlayStatus("Aqua unavailable");
       setOverlayError(String(error));
     }
   };
@@ -503,7 +503,7 @@ export default function App() {
           const currentStatus = await invoke<GameStatus>("get_game_status");
           await attachAquaOverlay(currentStatus.pid);
         } else if (launchMode === "aqua") {
-          setOverlayStatus("Overlay unavailable");
+          setOverlayStatus("Aqua unavailable");
           setOverlayError("Minecraft did not start, so the Aqua overlay was not started.");
         }
         await loadInstallations();
@@ -907,7 +907,7 @@ export default function App() {
                 </div>
                 {launchMode === "aqua" && (
                   <div className="launch-state overlay-launch-state">
-                    <span>Aqua overlay</span>
+                    <span>Aqua client</span>
                     <strong>{overlayStatus}</strong>
                   </div>
                 )}
@@ -925,13 +925,13 @@ export default function App() {
                     ? "Starting..."
                     : launchMode === "aqua"
                       ? gameRunning
-                        ? "Attach Aqua overlay"
+                        ? "Attach Aqua"
                         : "Launch Aqua"
                       : "Launch Vanilla"}
                 </button>
                 <p className="launch-caption">
                   {launchMode === "aqua"
-                    ? "Starts Minecraft through GDK, then attaches a separate transparent companion window. No DLL or game-process modification is used."
+                    ? "Starts Minecraft through GDK, then loads Aqua's in-game client (a DLL) into the Minecraft process so the HUD and menu draw inside the game. A separate companion window is used only if the in-game client is not installed."
                     : installation?.kind === "gdk"
                       ? "Minecraft opens through its verified Windows GDK package activation."
                       : "Minecraft opens through its registered Windows package activation."}
@@ -1074,11 +1074,11 @@ export default function App() {
             <div className="section-header">
               <div>
                 <span className="eyebrow">Client</span>
-                <h2>Companion overlay</h2>
+                <h2>In-game client</h2>
               </div>
               <span
                 className={`status-badge ${
-                  overlayStatus === "Aqua overlay active" ? "valid" : "warning"
+                  overlayStatus === "Aqua active" ? "valid" : "warning"
                 }`}
               >
                 {overlayStatus}
@@ -1088,11 +1088,11 @@ export default function App() {
             <article className="card overview-card">
               <div className="card-heading">
                 <MonitorCog size={16} />
-                <h3>Overlay status</h3>
+                <h3>Client status</h3>
               </div>
               <div className="status-grid">
                 <div className="status-cell">
-                  <span>Companion process</span>
+                  <span>Aqua client</span>
                   <strong>{overlayStatus}</strong>
                 </div>
                 <div className="status-cell">
@@ -1101,16 +1101,16 @@ export default function App() {
                 </div>
                 <div className="status-cell">
                   <span>Integration type</span>
-                  <strong>Separate transparent window</strong>
+                  <strong>In-game DLL (companion window fallback)</strong>
                 </div>
               </div>
               <p className="section-note">
-                Aqua currently renders in a separate, out-of-process DirectComposition
-                window rather than Minecraft's swapchain. It is restricted to the
-                Minecraft/Aqua foreground windows and hides when another app is focused.
-                FPS uses process-filtered Windows DXGI ETW events; keyboard and mouse
-                widgets use foreground-only input hooks. This does not modify Minecraft.
-                Exclusive-fullscreen visibility still requires manual verification.
+                Aqua loads a DLL into Minecraft and draws the HUD and menu on the game's own
+                swap chain, so they are visible to screen capture and work in fullscreen. FPS is
+                measured from the game's own frames; keys and mouse buttons are read only while
+                Minecraft is focused. Aqua hooks the graphics present call and does not read or
+                change world or player data. Some servers restrict injected clients, so check a
+                server's rules before joining.
               </p>
               {overlayError && <p className="inline-error">{overlayError}</p>}
             </article>

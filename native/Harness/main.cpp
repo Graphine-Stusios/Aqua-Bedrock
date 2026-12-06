@@ -467,9 +467,14 @@ public:
             set_overlay_gui_open(!gui_.target_visible(), target_focused);
         }
         update_emote_wheel_input(target_visible, target_focused);
-        // Keep overlay visible while Minecraft is visible; don't hide/close menu just because
-        // another app took focus.
-        const bool should_show = target_visible;
+        // Hide the overlay whenever another application owns the foreground, so it never
+        // draws over Discord, browsers, etc. Aqua's own windows (dialogs) still count.
+        DWORD foreground_process_id{};
+        if (foreground != nullptr) GetWindowThreadProcessId(foreground, &foreground_process_id);
+        const bool own_process_focused = foreground_process_id != 0 &&
+                                         foreground_process_id == GetCurrentProcessId();
+        const bool should_show = aqua::harness::overlay::overlay_visibility_allowed(
+            target_visible, target_focused, own_process_focused);
 
         if (!should_show) {
             if (gui_.target_visible()) set_overlay_gui_open(false, false);
@@ -1242,8 +1247,8 @@ private:
         telemetry_.local_minute = static_cast<std::uint8_t>(local_time.wMinute);
         telemetry_.local_second = static_cast<std::uint8_t>(local_time.wSecond);
 
-        telemetry_.left_cps = 0;
-        telemetry_.right_cps = 0;
+        telemetry_.left_cps = count_recent_clicks(left_clicks_, now);
+        telemetry_.right_cps = count_recent_clicks(right_clicks_, now);
         if (!overlay_mode_) {
             telemetry_.left_mouse_down =
                 input_state_.is_mouse_button_down(aqua::input::MouseButton::left);
@@ -1422,9 +1427,12 @@ private:
     }
 
     void update_game_mouse(WPARAM message, const MSLLHOOKSTRUCT& mouse) {
-        if (!telemetry_.mouse_input_hook_available ||
-            GetForegroundWindow() != target_window_ ||
-            (mouse.flags & LLMHF_INJECTED) != 0) {
+        // Low-level hooks run on every mouse event system-wide; bail out before any
+        // user32 call for messages this module does not use (moves, wheel).
+        if (!telemetry_.mouse_input_hook_available || message == WM_MOUSEMOVE ||
+            message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL ||
+            (mouse.flags & LLMHF_INJECTED) != 0 ||
+            GetForegroundWindow() != target_window_) {
             return;
         }
         telemetry_.minecraft_foreground = true;
@@ -1456,6 +1464,15 @@ private:
             return;
         }
         if (button_state == nullptr) return;
+        if (pressed && !*button_state) {
+            // Count only fresh presses; cap the history so a stuck hook cannot grow it.
+            auto* clicks = message == WM_LBUTTONDOWN ? &left_clicks_
+                         : message == WM_RBUTTONDOWN ? &right_clicks_ : nullptr;
+            if (clicks != nullptr) {
+                clicks->push_back(Clock::now());
+                if (clicks->size() > 100) clicks->pop_front();
+            }
+        }
         *button_state = pressed;
     }
 
@@ -1466,6 +1483,16 @@ private:
         telemetry_.middle_mouse_down = false;
         telemetry_.left_cps = 0;
         telemetry_.right_cps = 0;
+        left_clicks_.clear();
+        right_clicks_.clear();
+    }
+
+    static std::uint32_t count_recent_clicks(std::deque<Clock::time_point>& clicks,
+                                             Clock::time_point now) noexcept {
+        while (!clicks.empty() && now - clicks.front() > std::chrono::seconds(1)) {
+            clicks.pop_front();
+        }
+        return static_cast<std::uint32_t>(clicks.size());
     }
 
     static LRESULT CALLBACK keyboard_hook_proc(int code, WPARAM message, LPARAM data) {
@@ -1628,6 +1655,8 @@ private:
     bool overlay_visible_{};
     bool render_timer_running_{};
     bool overlay_toggle_key_down_{};
+    std::deque<Clock::time_point> left_clicks_;
+    std::deque<Clock::time_point> right_clicks_;
     bool emote_key_was_down_{};
     bool wheel_restore_focus_{};
     std::array<bool, 8> emote_number_was_down_{};

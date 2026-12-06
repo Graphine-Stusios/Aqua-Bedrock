@@ -9,6 +9,11 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# One static C/C++ runtime for every native target. The in-game DLL is loaded into Minecraft's
+# process, so it must not depend on a Visual C++ runtime being resolvable there, and all linked
+# static libraries must agree with it (mixing /MD and /MT is a link error).
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 add_library(aqua_runtime INTERFACE)
 target_include_directories(aqua_runtime INTERFACE AquaCore/include)
 target_compile_features(aqua_runtime INTERFACE cxx_std_23)
@@ -138,6 +143,77 @@ if(WIN32)
                 "$<TARGET_FILE_DIR:aqua_ui_snapshots>/resources"
         COMMENT "Copying Aqua native UI resources beside the snapshot tool"
     )
+
+    # ---- In-game client (injected DLL) + injector -------------------------------------
+    enable_language(C)   # MinHook is C
+    include(FetchContent)
+    set(FETCHCONTENT_QUIET OFF)
+    # Source-only dependencies (SOURCE_SUBDIR points nowhere so their own CMake is not used).
+    FetchContent_Declare(aqua_imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git
+        GIT_TAG v1.92.9 GIT_SHALLOW TRUE SOURCE_SUBDIR aqua_no_cmake)       # MIT
+    FetchContent_Declare(aqua_minhook GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
+        GIT_TAG v1.3.4 GIT_SHALLOW TRUE SOURCE_SUBDIR aqua_no_cmake)        # BSD-2
+    FetchContent_Declare(aqua_nanosvg GIT_REPOSITORY https://github.com/memononen/nanosvg.git
+        GIT_TAG 239e102ec2c691f2902e20ace2ed36ee4a35cfe6 SOURCE_SUBDIR aqua_no_cmake)  # zlib
+    FetchContent_MakeAvailable(aqua_imgui aqua_minhook aqua_nanosvg)
+
+    add_library(aqua_bedrock_hook SHARED
+        Hook/dx_hook.cpp
+        Hook/runtime.cpp
+        Hook/imgui_canvas.cpp
+        Harness/config_store.cpp
+        Harness/harness_state.cpp
+        Harness/now_playing.cpp
+        ${aqua_imgui_SOURCE_DIR}/imgui.cpp
+        ${aqua_imgui_SOURCE_DIR}/imgui_draw.cpp
+        ${aqua_imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${aqua_imgui_SOURCE_DIR}/imgui_widgets.cpp
+        ${aqua_imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp
+        ${aqua_imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp
+        ${aqua_minhook_SOURCE_DIR}/src/buffer.c
+        ${aqua_minhook_SOURCE_DIR}/src/hook.c
+        ${aqua_minhook_SOURCE_DIR}/src/trampoline.c
+        ${aqua_minhook_SOURCE_DIR}/src/hde/hde64.c
+    )
+    set_target_properties(aqua_bedrock_hook PROPERTIES
+        OUTPUT_NAME aqua_bedrock
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/dist"
+    )
+    foreach(configuration Debug Release RelWithDebInfo MinSizeRel)
+        string(TOUPPER "${configuration}" configuration_upper)
+        set_property(TARGET aqua_bedrock_hook PROPERTY
+            "RUNTIME_OUTPUT_DIRECTORY_${configuration_upper}" "${CMAKE_CURRENT_SOURCE_DIR}/dist")
+    endforeach()
+    target_include_directories(aqua_bedrock_hook PRIVATE Hook Harness
+        ${aqua_imgui_SOURCE_DIR} ${aqua_imgui_SOURCE_DIR}/backends
+        ${aqua_minhook_SOURCE_DIR}/include ${aqua_minhook_SOURCE_DIR}/src
+        ${aqua_nanosvg_SOURCE_DIR}/src)
+    target_compile_definitions(aqua_bedrock_hook PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(aqua_bedrock_hook PRIVATE
+        aqua_clickgui aqua_hud_modules
+        d3d11 d3d12 dxgi d3dcompiler dwmapi ole32 shell32 user32 winmm windowsapp
+    )
+    add_custom_command(TARGET aqua_bedrock_hook POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/Renderer/resources"
+                "$<TARGET_FILE_DIR:aqua_bedrock_hook>/resources"
+        COMMENT "Copying Aqua UI resources beside the in-game DLL"
+    )
+
+    add_executable(aqua_injector Injector/injector.cpp)
+    set_target_properties(aqua_injector PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/dist"
+    )
+    foreach(configuration Debug Release RelWithDebInfo MinSizeRel)
+        string(TOUPPER "${configuration}" configuration_upper)
+        set_property(TARGET aqua_injector PROPERTY
+            "RUNTIME_OUTPUT_DIRECTORY_${configuration_upper}" "${CMAKE_CURRENT_SOURCE_DIR}/dist")
+    endforeach()
+    target_compile_definitions(aqua_injector PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if(MINGW)
+        target_link_options(aqua_injector PRIVATE -municode)
+    endif()
+    target_link_libraries(aqua_injector PRIVATE advapi32 shell32)
 endif()
 
 if(BUILD_TESTING)

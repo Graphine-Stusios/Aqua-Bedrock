@@ -24,7 +24,8 @@ enum class HudDataSource {
     custom_label,
     key_history,
     crosshair,
-    screenshot
+    screenshot,
+    cps
 };
 
 struct HudModuleDescriptor {

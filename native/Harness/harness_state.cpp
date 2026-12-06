@@ -128,6 +128,14 @@ bool register_harness_modules(modules::ModuleRegistry& modules,
          true, std::move(keystroke_settings)},
         HudDataSource::keystrokes, 0.035f, 0.375f, 0.28f, error)) return false;
 
+    auto cps_settings = shared_settings(white);
+    cps_settings.insert(cps_settings.begin(),
+        toggle("show-right", "Right button", "Show right-click CPS next to left-click CPS.", true));
+    if (!add_one(modules, hud_modules, hud_layout,
+        {"hud.cps", "CPS", "Clicks per second while Minecraft is focused.", "Input",
+         true, std::move(cps_settings)},
+        HudDataSource::cps, 0.035f, 0.115f, 0.22f, error)) return false;
+
     auto clock_settings = shared_settings(white);
     clock_settings.insert(clock_settings.begin(), {
         dropdown("format", "Time format", "Choose the local clock format.",

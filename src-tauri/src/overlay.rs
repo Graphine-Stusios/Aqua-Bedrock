@@ -15,6 +15,8 @@ pub struct OverlayManager {
 #[derive(Default)]
 struct OverlayManagerInner {
     active: Option<OverlayProcess>,
+    /// Game process that currently has the in-game client (aqua_bedrock.dll) loaded.
+    injected_pid: Option<u32>,
     last_message: String,
 }
 
@@ -47,6 +49,12 @@ impl OverlayManager {
     ) -> Result<OverlayStartResult, String> {
         if game_pid == 0 || identity.executable_path.trim().is_empty() {
             return Err("The validated Minecraft process identity is required.".to_string());
+        }
+
+        // Preferred path: load the in-game client straight into Minecraft. The companion
+        // overlay host below is only the fallback when the in-game client was not built.
+        if let Some((injector_path, dll_path)) = resolve_in_game_client(app) {
+            return self.inject_in_game_client(&injector_path, &dll_path, game_pid, identity);
         }
 
         let host_path = resolve_overlay_host(app)?;
@@ -216,6 +224,63 @@ impl OverlayManager {
         })
     }
 
+    fn inject_in_game_client(
+        &self,
+        injector_path: &Path,
+        dll_path: &Path,
+        game_pid: u32,
+        identity: &crate::installations::GdkProcessIdentity,
+    ) -> Result<OverlayStartResult, String> {
+        let mut command = Command::new(injector_path);
+        command
+            .arg("--pid")
+            .arg(game_pid.to_string())
+            .arg("--image")
+            .arg(&identity.executable_path)
+            .arg("--dll")
+            .arg(dll_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW
+            command.creation_flags(0x0800_0000);
+        }
+        let output = command.output().map_err(|error| {
+            format!(
+                "Unable to run the Aqua injector at {}: {error}",
+                injector_path.display()
+            )
+        })?;
+        let status = String::from_utf8_lossy(&output.stdout).trim().to_string();
+
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| "The Aqua overlay manager is unavailable.".to_string())?;
+        match status.as_str() {
+            "OK" | "ALREADY_LOADED" => {
+                inner.injected_pid = Some(game_pid);
+                inner.last_message = "Aqua is running inside Minecraft.".to_string();
+                Ok(OverlayStartResult {
+                    game_pid,
+                    already_active: status == "ALREADY_LOADED",
+                })
+            }
+            other => {
+                let message = other
+                    .strip_prefix("ERROR:")
+                    .map(|reason| reason.trim().to_string())
+                    .filter(|reason| !reason.is_empty())
+                    .unwrap_or_else(|| "The Aqua injector did not report a result.".to_string());
+                inner.last_message = message.clone();
+                Err(message)
+            }
+        }
+    }
+
     pub fn status(&self) -> Result<OverlayStatus, String> {
         let mut inner = self
             .inner
@@ -235,6 +300,31 @@ impl OverlayManager {
                         .unwrap_or_default()
                 );
                 inner.active = None;
+            }
+        }
+
+        if let Some(injected_pid) = inner.injected_pid {
+            // The injected client lives and dies with the game process.
+            match crate::game::is_game_running() {
+                Ok(Some(pid)) if pid == injected_pid => {
+                    return Ok(OverlayStatus {
+                        active: true,
+                        game_pid: Some(injected_pid),
+                        message: inner.last_message.clone(),
+                    });
+                }
+                Ok(_) => {
+                    inner.injected_pid = None;
+                    inner.last_message = "Minecraft closed; the Aqua client unloaded with it.".to_string();
+                }
+                Err(_) => {
+                    // Could not query; keep the last known state rather than flapping.
+                    return Ok(OverlayStatus {
+                        active: true,
+                        game_pid: Some(injected_pid),
+                        message: inner.last_message.clone(),
+                    });
+                }
             }
         }
 
@@ -263,7 +353,12 @@ impl OverlayManager {
             .lock()
             .map_err(|_| "The Aqua overlay manager is unavailable.".to_string())?;
         stop_active(&mut inner.active)?;
-        inner.last_message = "The Aqua overlay was stopped.".to_string();
+        if inner.injected_pid.take().is_some() {
+            // The injected client unloads when Minecraft exits; it is not ejected live.
+            inner.last_message = "Aqua will unload when Minecraft closes.".to_string();
+        } else {
+            inner.last_message = "The Aqua overlay was stopped.".to_string();
+        }
         Ok(())
     }
 }
@@ -367,5 +462,35 @@ fn resolve_overlay_host(app: &AppHandle) -> Result<PathBuf, String> {
     {
         let _ = app;
         Err("The Aqua companion overlay is only supported on Windows.".to_string())
+    }
+}
+
+/// Locates `aqua_injector.exe` and `aqua_bedrock.dll` (built together into native/dist).
+fn resolve_in_game_client(app: &AppHandle) -> Option<(PathBuf, PathBuf)> {
+    #[cfg(target_os = "windows")]
+    {
+        let development = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("native")
+            .join("dist");
+        let packaged = app
+            .path()
+            .resource_dir()
+            .ok()
+            .map(|directory| directory.join("dist"));
+        for directory in std::iter::once(development).chain(packaged) {
+            let injector = directory.join("aqua_injector.exe");
+            let dll = directory.join("aqua_bedrock.dll");
+            if injector.is_file() && dll.is_file() {
+                return Some((injector, dll));
+            }
+        }
+        None
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+        None
     }
 }

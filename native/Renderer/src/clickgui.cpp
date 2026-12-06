@@ -1702,6 +1702,60 @@ void ClickGui::render(Canvas& target_canvas, const modules::ModuleRegistry& regi
     case Screen::settings: draw_global_settings(canvas, layout, ink); break;
     }
     draw_context_menu(canvas, registry, layout);
+    draw_toasts(target_canvas, viewport, ink, dt);
+}
+
+void ClickGui::push_toast(std::string_view title, std::string_view detail) {
+    auto slot = std::find_if(toasts_.begin(), toasts_.end(), [](const ToastSlot& toast) {
+        return !toast.active;
+    });
+    if (slot == toasts_.end()) {
+        // All slots busy: replace the one closest to expiring.
+        slot = std::min_element(toasts_.begin(), toasts_.end(), [](const ToastSlot& a, const ToastSlot& b) {
+            return a.remaining_seconds < b.remaining_seconds;
+        });
+    }
+    const auto copy = [](auto& destination, std::string_view source) {
+        destination.fill('\0');
+        const std::size_t length = std::min(source.size(), destination.size() - 1);
+        std::copy_n(source.begin(), length, destination.begin());
+    };
+    copy(slot->title, title);
+    copy(slot->detail, detail);
+    slot->remaining_seconds = 3.5f;
+    slot->progress = 0.0f;
+    slot->active = true;
+}
+
+void ClickGui::draw_toasts(Canvas& canvas, Viewport viewport, Color ink, float dt) {
+    const float scale = std::max(0.5f, ui_scale_ * viewport.user_scale);
+    float y = viewport.height - 24.0f * scale;
+    for (auto& toast : toasts_) {
+        if (!toast.active) continue;
+        toast.remaining_seconds -= dt;
+        if (toast.remaining_seconds <= 0.0f) {
+            toast.active = false;
+            continue;
+        }
+        const float fade_in = std::min(1.0f, (3.5f - toast.remaining_seconds) / 0.18f);
+        const float fade_out = std::min(1.0f, toast.remaining_seconds / 0.4f);
+        const float alpha = std::min(fade_in, fade_out);
+        const std::string_view title(toast.title.data());
+        const std::string_view detail(toast.detail.data());
+        const TextStyle title_style{14.0f * scale, with_alpha(ink, alpha), TextWeight::semibold};
+        const TextStyle detail_style{12.5f * scale, with_alpha(theme_.muted, alpha), TextWeight::regular};
+        const auto title_size = canvas.measure_text(title, title_style);
+        const auto detail_size = detail.empty() ? TextMetrics{} : canvas.measure_text(detail, detail_style);
+        const float width = std::max(title_size.width, detail_size.width) + 28.0f * scale;
+        const float height = (detail.empty() ? 38.0f : 58.0f) * scale;
+        const Rect box{(viewport.width - width) * 0.5f, y - height, width, height};
+        canvas.fill_rounded_rect(box, with_alpha(theme_.elevated, alpha * 0.96f), ui_radius * scale);
+        canvas.stroke_rounded_rect(box, with_alpha(theme_.separator, alpha), ui_radius * scale, 1.0f * scale);
+        canvas.draw_text({box.x + 14.0f * scale, box.y + 10.0f * scale}, title, title_style);
+        if (!detail.empty())
+            canvas.draw_text({box.x + 14.0f * scale, box.y + 32.0f * scale}, detail, detail_style);
+        y -= height + 8.0f * scale;
+    }
 }
 
 void ClickGui::draw_modules(Canvas& canvas, const modules::ModuleRegistry& registry,

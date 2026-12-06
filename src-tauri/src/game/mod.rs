@@ -217,7 +217,7 @@ fn tasklist_game_pid() -> Result<Option<u32>, String> {
     parse_tasklist_pid(&String::from_utf8_lossy(&output.stdout))
 }
 
-fn is_game_running() -> Result<Option<u32>, String> {
+pub(crate) fn is_game_running() -> Result<Option<u32>, String> {
     #[cfg(target_os = "windows")]
     {
         match powershell_game_pid() {

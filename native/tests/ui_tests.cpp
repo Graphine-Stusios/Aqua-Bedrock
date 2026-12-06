@@ -514,6 +514,28 @@ void test_not_implemented_modules_hidden() {
             "a registry containing only hidden modules should show no module details");
 }
 
+void test_toasts() {
+    using namespace aqua;
+    modules::ModuleRegistry registry;
+    ui::ClickGui gui;
+    gui.open();
+    const ui::Viewport viewport{1920.0f, 1080.0f, 1.0f};
+    gui.push_toast("Profile saved", "My profile");
+    RecordingCanvas canvas;
+    gui.render(canvas, registry, viewport, 0.1f);
+    require(std::find(canvas.labels.begin(), canvas.labels.end(), "Profile saved") != canvas.labels.end() &&
+            std::find(canvas.labels.begin(), canvas.labels.end(), "My profile") != canvas.labels.end(),
+            "a pushed toast must be drawn while the GUI is open");
+    for (int i = 0; i < 50; ++i) {
+        RecordingCanvas frame;
+        gui.render(frame, registry, viewport, 0.1f);
+    }
+    RecordingCanvas after;
+    gui.render(after, registry, viewport, 0.1f);
+    require(std::find(after.labels.begin(), after.labels.end(), "Profile saved") == after.labels.end(),
+            "a toast must expire after a few seconds");
+}
+
 void test_profiles_tab() {
     using namespace aqua;
     modules::ModuleRegistry registry;
@@ -1116,6 +1138,29 @@ void test_hud_module_telemetry() {
     require(hud.display_text("hud.session_timer") == "SESSION 1:01",
             "session timer should respect its show-seconds setting");
 
+    ModuleDescriptor cps{
+        "hud.cps", "CPS", "Clicks per second.", "HUD", true,
+        {{"show-right", "Right button", "Show right CPS.", SettingKind::toggle,
+          true, true, {}, false}}
+    };
+    require(modules.register_module(std::move(cps)) == RegistryError::none,
+            "CPS module should register");
+    require(hud.register_module({"hud.cps", "CPS", HudDataSource::cps, false}),
+            "CPS HUD renderer should register");
+    telemetry.left_cps = 7;
+    telemetry.right_cps = 3;
+    telemetry.mouse_input_hook_available = false;
+    hud.update(modules, telemetry);
+    require(hud.display_text("hud.cps") == "CPS —",
+            "CPS must not show a fake zero when click capture is unavailable");
+    telemetry.mouse_input_hook_available = true;
+    hud.update(modules, telemetry);
+    require(hud.display_text("hud.cps") == "CPS 7 | 3", "CPS should show left and right clicks");
+    require(modules.set_value("hud.cps", "show-right", false) == RegistryError::none,
+            "CPS right-button setting should update");
+    hud.update(modules, telemetry);
+    require(hud.display_text("hud.cps") == "CPS 7", "CPS should honor show-right");
+
 
 }
 
@@ -1129,8 +1174,8 @@ void test_standalone_harness_catalog() {
     std::string error;
     require(aqua::harness::register_harness_modules(modules, hud_modules, layout, error),
             "standalone harness module catalog should register cleanly");
-    require(modules.modules().size() == 12 && hud_modules.modules().size() == 12 &&
-            layout.elements().size() == 12,
+    require(modules.modules().size() == 13 && hud_modules.modules().size() == 13 &&
+            layout.elements().size() == 13,
             "catalogue should contain all registered harness modules with runtime implementations");
     require(std::all_of(modules.modules().begin(), modules.modules().end(),
                 [](const auto& module) {
@@ -1435,6 +1480,7 @@ int main() {
         test_new_module_icons_render();
         test_not_implemented_modules_hidden();
         test_profiles_tab();
+        test_toasts();
         test_clickgui_interactions();
         test_clickgui_animations();
         test_context_menu_and_appearance_settings();

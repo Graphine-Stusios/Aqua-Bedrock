@@ -247,7 +247,7 @@ private:
                          const Layout& layout, Color ink, Viewport viewport);
     void draw_global_settings(Canvas& canvas, const Layout& layout, Color ink);
     void draw_profiles(Canvas& canvas, const Layout& layout, Color ink);
-    void draw_toasts(Canvas& canvas, Viewport viewport, Color ink);
+    void draw_toasts(Canvas& canvas, Viewport viewport, Color ink, float dt);
     void draw_context_menu(Canvas& canvas, const modules::ModuleRegistry& registry,
                            const Layout& layout);
     void draw_setting(Canvas& canvas, const modules::SettingDescriptor& setting, const Rect& row,

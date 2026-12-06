@@ -33,6 +33,14 @@ void test_process_and_window_validation() {
                 other_app_window, game_window, overlay_window),
             "a different foreground application must never pass overlay visibility gating");
 
+    require(!aqua::harness::overlay::overlay_visibility_allowed(true, false, false),
+            "overlay must hide while another application owns the foreground");
+    require(aqua::harness::overlay::overlay_visibility_allowed(true, true, false) &&
+            aqua::harness::overlay::overlay_visibility_allowed(true, false, true),
+            "overlay must stay visible for Minecraft focus or Aqua's own dialogs");
+    require(!aqua::harness::overlay::overlay_visibility_allowed(false, true, true),
+            "overlay must never show while Minecraft itself is not visible");
+
     std::wstring executable(32768, L'\0');
     const DWORD executable_length = GetModuleFileNameW(
         nullptr, executable.data(), static_cast<DWORD>(executable.size()));

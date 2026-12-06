@@ -150,6 +150,19 @@ void build_text(std::string& result, const HudModuleDescriptor& descriptor,
                      prefix == nullptr ? std::string_view("SESSION") : std::string_view(*prefix));
         return;
     }
+    case HudDataSource::cps: {
+        result.append("CPS ");
+        if (!telemetry.mouse_input_hook_available) {
+            result.append("—");
+            return;
+        }
+        append_uint(result, telemetry.left_cps);
+        if (bool_setting(modules, descriptor.id, "show-right", true)) {
+            result.append(" | ");
+            append_uint(result, telemetry.right_cps);
+        }
+        return;
+    }
     case HudDataSource::keystrokes:
         append_keystrokes(result, telemetry, modules, descriptor.id);
         return;

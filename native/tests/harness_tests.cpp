@@ -49,7 +49,7 @@ void test_hud_module_data_labels() {
     aqua::modules::HudModuleRegistry hud;
     aqua::ui::ClickGui gui;
     require(register_state(modules, gui, hud), "default harness modules should register");
-    require(modules.modules().size() == 12 && hud.modules().size() == 12,
+    require(modules.modules().size() == 13 && hud.modules().size() == 13,
             "catalogue should contain all registered harness modules with runtime implementations");
 
     hud.update(modules, aqua::modules::HarnessTelemetry{});
